@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
+using Microsoft.AspNetCore.Http;
 using System.Threading.Tasks;
 using Hangfire;
 using Kavita.API.Attributes;
@@ -49,7 +50,8 @@ public class ReaderController(ICacheService cacheService,
     ILocalizationService localizationService,
     IBookService bookService,
     Kavita.Services.GuidedView.IGuidedViewValidator guidedViewValidator,
-    Kavita.API.Services.IArchiveService archiveService) : BaseApiController
+    Kavita.API.Services.IArchiveService archiveService,
+    Kavita.API.Services.IGuidedViewAuthoringService guidedViewAuthoringService) : BaseApiController
 {
 
 
@@ -235,6 +237,61 @@ public class ReaderController(ICacheService cacheService,
         }
 
         return NoContent();
+    }
+
+    [HttpPut("guided-view/override")]
+    [Authorize(Roles = PolicyConstants.AdminRole)]
+    public async Task<IActionResult> SaveGuidedViewOverride([FromBody] GuidedViewSaveDto request, CancellationToken ct)
+    {
+        var result = await guidedViewAuthoringService.SaveChapterOverridesAsync(request, ct);
+        return MapAuthoringResult(result);
+    }
+
+    [HttpPost("guided-view/override/import")]
+    [Authorize(Roles = PolicyConstants.AdminRole)]
+    public async Task<IActionResult> ImportGuidedViewOverride([FromQuery] int mangaFileId, [FromForm] IFormFile? file, CancellationToken ct)
+    {
+        if (file == null || file.Length == 0)
+            return MapAuthoringResult(GuidedViewAuthoringResult.Invalid("invalid-manifest", "Upload is missing or empty."));
+
+        if (file.Length > GuidedViewConstants.MaxGuidedViewMetadataLength)
+            return MapAuthoringResult(GuidedViewAuthoringResult.TooLarge("upload-too-large", "Upload exceeds the size limit."));
+        using var stream = file.OpenReadStream();
+        var result = await guidedViewAuthoringService.ImportFileOverrideAsync(mangaFileId, stream, file.Length, ct);
+        return MapAuthoringResult(result);
+    }
+
+    [HttpGet("guided-view/override/export")]
+    [Authorize(Roles = PolicyConstants.AdminRole)]
+    public async Task<IActionResult> ExportGuidedViewOverride([FromQuery] int mangaFileId, CancellationToken ct)
+    {
+        var result = await guidedViewAuthoringService.ExportFileOverrideAsync(mangaFileId, ct);
+        if (result.Status == GuidedViewAuthoringStatus.Success && result.ExportPayload != null)
+        {
+            return File(result.ExportPayload.FileBytes, result.ExportPayload.ContentType, result.ExportPayload.FileName);
+        }
+        return MapAuthoringResult(result);
+    }
+
+    private IActionResult MapAuthoringResult(GuidedViewAuthoringResult result)
+    {
+        if (result.Status == GuidedViewAuthoringStatus.Success) return NoContent();
+
+        var errorResponse = new GuidedViewErrorResponse
+        {
+            Code = result.ErrorCode ?? "unknown-error",
+            Message = result.SafeMessage ?? "An unknown error occurred."
+        };
+
+        return result.Status switch
+        {
+            GuidedViewAuthoringStatus.NotFound => NotFound(errorResponse),
+            GuidedViewAuthoringStatus.Invalid => BadRequest(errorResponse),
+            GuidedViewAuthoringStatus.TooLarge => StatusCode(413, errorResponse),
+            GuidedViewAuthoringStatus.Conflict => Conflict(errorResponse),
+            GuidedViewAuthoringStatus.PersistenceFailure => StatusCode(500, errorResponse),
+            _ => StatusCode(500, errorResponse)
+        };
     }
 
     /// <summary>

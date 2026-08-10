@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -29,5 +29,10 @@ public class MangaFileRepository(DataContext context) : IMangaFileRepository
         return await context.MangaFile
             .FirstOrDefaultAsync(f => f.KoreaderHash != null &&
                                     f.KoreaderHash.Equals(hash.ToUpper()), ct);
+    }
+
+    public async Task<MangaFile?> GetByIdTrackedAsync(int mangaFileId, CancellationToken ct = default)
+    {
+        return await context.MangaFile.FindAsync(new object[] { mangaFileId }, ct);
     }
 }

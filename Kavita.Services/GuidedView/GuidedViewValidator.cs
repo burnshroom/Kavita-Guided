@@ -16,6 +16,11 @@ public interface IGuidedViewValidator
     /// If invalid (e.g. malformed or violating constraints), returns null.
     /// </summary>
     List<GuidedViewPageDto>? ValidateCanonicalMetadata(MangaFile file, string? metadataJson);
+
+    /// <summary>
+    /// Validates a single Guided View panel based on dimension and coordinate bounds.
+    /// </summary>
+    bool IsValidPanel(double x, double y, double width, double height);
 }
 
 public class GuidedViewValidator(ILogger<GuidedViewValidator> logger) : IGuidedViewValidator
@@ -60,11 +65,7 @@ public class GuidedViewValidator(ILogger<GuidedViewValidator> logger) : IGuidedV
             var pagePanels = new List<GuidedViewPanelDto>(page.Panels.Count);
             foreach (var panel in page.Panels)
             {
-                if (panel == null
-                    || !double.IsFinite(panel.X) || !double.IsFinite(panel.Y)
-                    || !double.IsFinite(panel.Width) || !double.IsFinite(panel.Height)
-                    || panel.X < 0 || panel.Y < 0 || panel.Width <= 0 || panel.Height <= 0
-                    || panel.X + panel.Width > 1 || panel.Y + panel.Height > 1)
+                if (panel == null || !IsValidPanel(panel.X, panel.Y, panel.Width, panel.Height))
                 {
                     return null;
                 }
@@ -86,5 +87,13 @@ public class GuidedViewValidator(ILogger<GuidedViewValidator> logger) : IGuidedV
         }
 
         return resultPages;
+    }
+
+    public bool IsValidPanel(double x, double y, double width, double height)
+    {
+        return double.IsFinite(x) && double.IsFinite(y)
+            && double.IsFinite(width) && double.IsFinite(height)
+            && x >= 0 && y >= 0 && width > 0 && height > 0
+            && x + width <= 1 && y + height <= 1;
     }
 }

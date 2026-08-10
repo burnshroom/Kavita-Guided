@@ -36,6 +36,8 @@ public class ReaderControllerGuidedTests
     private readonly Kavita.Services.GuidedView.IGuidedViewValidator _guidedViewValidator;
     private readonly Kavita.API.Services.IArchiveService _archiveServiceMock = Substitute.For<Kavita.API.Services.IArchiveService>();
 
+    private readonly Kavita.API.Services.IGuidedViewAuthoringService _guidedViewAuthoringServiceMock = Substitute.For<Kavita.API.Services.IGuidedViewAuthoringService>();
+
     private readonly ReaderController _controller;
 
     public ReaderControllerGuidedTests()
@@ -56,7 +58,8 @@ public class ReaderControllerGuidedTests
             _localizationServiceMock,
             _bookServiceMock,
             _guidedViewValidator,
-            _archiveServiceMock
+            _archiveServiceMock,
+            _guidedViewAuthoringServiceMock
         );
     }
 

@@ -139,7 +139,7 @@ public static class GuidedViewArchiveExtensions
         return (normalizedEntries.OrderByNatural(path => path).ToList(), null);
     }
 
-    private static bool TryNormalizeEntryPath(string? path, out string normalizedPath)
+    internal static bool TryNormalizeEntryPath(string? path, out string normalizedPath)
     {
         normalizedPath = string.Empty;
         if (string.IsNullOrWhiteSpace(path)) return false;
