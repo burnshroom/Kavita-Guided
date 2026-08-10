@@ -172,9 +172,10 @@
             </button>
           </div>
           <div class="col d-flex justify-content-center">
-            <button class="btn btn-icon" [title]="t('reading-mode-tooltip')" (click)="toggleReaderMode();resetMenuCloseTimer();">
+            <button class="btn btn-icon d-flex align-items-center" [title]="t('reading-mode-tooltip') + ': ' + (readerMode | readerMode)" (click)="toggleReaderMode();resetMenuCloseTimer();">
               <i class="fa {{readerMode | readerModeIcon}}" aria-hidden="true"></i>
-              <span class="visually-hidden">{{t('reading-mode-tooltip')}}</span>
+              <span class="visually-hidden">{{t('reading-mode-tooltip')}}: {{readerMode | readerMode}}</span>
+              <span class="ms-2 d-none d-md-inline small">{{readerMode | readerMode}}</span>
             </button>
           </div>
           <div class="col d-flex justify-content-center">
