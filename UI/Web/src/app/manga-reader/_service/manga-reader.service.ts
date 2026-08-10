@@ -19,7 +19,7 @@ export class MangaReaderService {
   private httpClient = inject(HttpClient);
 
   getGuidedView(chapterId: number): Observable<GuidedViewChapterDto> {
-    return this.httpClient.get<GuidedViewChapterDto>(`${environment.apiUrl}/reader/guided-view?chapterId=${chapterId}`);
+    return this.httpClient.get<GuidedViewChapterDto>(`${environment.apiUrl}reader/guided-view?chapterId=${chapterId}`);
   }
 
 

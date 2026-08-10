@@ -1,55 +1,95 @@
-import {AsyncPipe, DOCUMENT} from '@angular/common';
+import {AsyncPipe} from '@angular/common';
 import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
   Component,
   DestroyRef,
+  ElementRef,
+  HostListener,
   inject,
   Input,
+  OnChanges,
   OnInit,
-  output,
+  SimpleChanges,
   viewChild,
-  ElementRef,
-  HostListener
 } from '@angular/core';
+import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
 import {Observable} from 'rxjs';
 
-import {MangaReaderService} from '../../_service/manga-reader.service';
-import {SafeStylePipe} from '../../../_pipes/safe-style.pipe';
 import {GuidedViewPageDto, GuidedViewPanelDto} from '../../../_models/readers/guided-view';
 import { PAGING_DIRECTION } from '../../_models/reader-enums';
 
 export type GuidedState = { type: 'Overview' } | { type: 'Panel', index: number };
 
+export interface GuidedTransform {
+  scale: number;
+  translateX: number;
+  translateY: number;
+  style: string;
+}
+
+export function calculateGuidedTransform(panel: GuidedViewPanelDto, imageWidth: number, imageHeight: number,
+                                         viewWidth: number, viewHeight: number, imageLeft = 0, imageTop = 0): GuidedTransform | null {
+  if (imageWidth <= 0 || imageHeight <= 0 || viewWidth <= 0 || viewHeight <= 0) return null;
+
+  const panelWidth = panel.width * imageWidth;
+  const panelHeight = panel.height * imageHeight;
+  if (panelWidth <= 0 || panelHeight <= 0) return null;
+
+  const scale = Math.min(viewWidth / (panelWidth * 1.1), viewHeight / (panelHeight * 1.1));
+  const panelCenterX = (panel.x + panel.width / 2) * imageWidth;
+  const panelCenterY = (panel.y + panel.height / 2) * imageHeight;
+  const translateX = viewWidth / 2 - imageLeft - panelCenterX * scale;
+  const translateY = viewHeight / 2 - imageTop - panelCenterY * scale;
+
+  return {
+    scale,
+    translateX,
+    translateY,
+    style: `translate(${translateX}px, ${translateY}px) scale(${scale})`,
+  };
+}
+
 @Component({
     selector: 'app-guided-renderer',
     templateUrl: './guided-renderer.component.html',
     styleUrls: ['./guided-renderer.component.scss'],
-    imports: [AsyncPipe, SafeStylePipe],
+    imports: [AsyncPipe],
     changeDetection: ChangeDetectionStrategy.OnPush,
     standalone: true
 })
-export class GuidedRendererComponent implements OnInit {
+export class GuidedRendererComponent implements OnInit, OnChanges {
   private readonly cdRef = inject(ChangeDetectorRef);
-  private readonly document = inject<Document>(DOCUMENT);
-  protected readonly mangaReaderService = inject(MangaReaderService);
+  private readonly destroyRef = inject(DestroyRef);
 
   @Input({required: true}) image$!: Observable<HTMLImageElement | null>;
   @Input({required: true}) pageData!: GuidedViewPageDto | null;
+  @Input() enterAtLastPanel = false;
 
   readonly imageElement = viewChild<ElementRef<HTMLImageElement>>('image');
   readonly container = viewChild<ElementRef<HTMLDivElement>>('container');
 
   currentState: GuidedState = { type: 'Overview' };
   transformStyle: string = 'none';
-  prefersReducedMotion: boolean = false;
+  suppressTransition = true;
 
   ngOnInit() {
-    this.prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    this.image$.subscribe((img) => {
-      this.resetToOverview();
+    this.image$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+      this.suppressTransition = true;
       this.recalculateTransform();
     });
+  }
+
+  ngOnChanges(changes: SimpleChanges): void {
+    if (!changes['pageData'] && !changes['enterAtLastPanel']) return;
+
+    this.suppressTransition = true;
+    if (this.enterAtLastPanel && this.pageData?.panels.length) {
+      this.currentState = {type: 'Panel', index: this.pageData.panels.length - 1};
+    } else {
+      this.currentState = {type: 'Overview'};
+    }
+    this.recalculateTransform();
   }
 
   resetToOverview() {
@@ -123,6 +163,10 @@ export class GuidedRendererComponent implements OnInit {
   
   onImageLoad() {
     this.recalculateTransform();
+    requestAnimationFrame(() => {
+      this.suppressTransition = false;
+      this.cdRef.markForCheck();
+    });
   }
 
   private recalculateTransform() {
@@ -140,28 +184,9 @@ export class GuidedRendererComponent implements OnInit {
       return;
     }
 
-    const viewWidth = containerEl.clientWidth;
-    const viewHeight = containerEl.clientHeight;
-    
-    // Panel coordinates are normalized (0 to 1)
-    const panelRectWidth = panel.width * imgEl.clientWidth;
-    const panelRectHeight = panel.height * imgEl.clientHeight;
-    
-    // Apply 5% padding on every side
-    const paddedWidth = panelRectWidth / 0.9;
-    const paddedHeight = panelRectHeight / 0.9;
-    
-    const scaleX = viewWidth / paddedWidth;
-    const scaleY = viewHeight / paddedHeight;
-    const scale = Math.min(scaleX, scaleY);
-    
-    const panelCenterX = (panel.x + panel.width / 2) * imgEl.clientWidth;
-    const panelCenterY = (panel.y + panel.height / 2) * imgEl.clientHeight;
-    
-    const translateX = (viewWidth / 2) / scale - panelCenterX;
-    const translateY = (viewHeight / 2) / scale - panelCenterY;
-    
-    this.transformStyle = `scale(${scale}) translate(${translateX}px, ${translateY}px)`;
+    const transform = calculateGuidedTransform(panel, imgEl.clientWidth, imgEl.clientHeight,
+      containerEl.clientWidth, containerEl.clientHeight, imgEl.offsetLeft, imgEl.offsetTop);
+    this.transformStyle = transform?.style ?? 'none';
     this.cdRef.markForCheck();
   }
 }

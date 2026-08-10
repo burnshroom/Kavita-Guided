@@ -3,7 +3,7 @@
     <img #image
          [src]="img.src"
          [alt]="'Guided View Page'"
-         [class.reduce-motion]="prefersReducedMotion"
+         [class.no-transition]="suppressTransition"
          [style.transform]="transformStyle"
          [style.transform-origin]="'top left'"
          (load)="onImageLoad()"

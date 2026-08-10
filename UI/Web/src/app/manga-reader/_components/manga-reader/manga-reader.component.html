@@ -89,7 +89,8 @@
         <div appDblClick (doubleClick)="bookmarkPage($event)" (singleClick)="toggleMenu()">
           @if (readerMode === ReaderMode.Guided && guidedCurrentPageData) {
             <app-guided-renderer [image$]="currentImage$"
-                                 [pageData]="guidedCurrentPageData" />
+                                 [pageData]="guidedCurrentPageData"
+                                 [enterAtLastPanel]="guidedEnterAtLastPanel" />
           } @else {
             <app-single-renderer [image$]="currentImage$"
                                  [readerSettings$]="readerSettings$"

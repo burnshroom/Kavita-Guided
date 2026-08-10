@@ -17,6 +17,12 @@
   will-change: transform;
 }
 
-.guided-image.reduce-motion {
+.guided-image.no-transition {
   transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .guided-image {
+    transition: none;
+  }
 }
