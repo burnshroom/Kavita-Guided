@@ -15,6 +15,8 @@ export class ReaderModeIconPipe implements PipeTransform {
         return 'fa-exchange-alt fa-rotate-90';
       case ReaderMode.Webtoon:
         return 'fa-arrows-up-down';
+      case ReaderMode.Guided:
+        return 'fa-crop-alt';
       default:
         return '';
     }

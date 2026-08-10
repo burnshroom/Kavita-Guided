@@ -55,6 +55,7 @@ import {CanvasRendererComponent} from '../canvas-renderer/canvas-renderer.compon
 import {DoubleRendererComponent} from '../double-renderer/double-renderer.component';
 import {DoubleReverseRendererComponent} from '../double-reverse-renderer/double-reverse-renderer.component';
 import {SingleRendererComponent} from '../single-renderer/single-renderer.component';
+import {GuidedRendererComponent} from '../guided-renderer/guided-renderer.component';
 import {ChapterInfo} from '../../_models/chapter-info';
 import {DoubleNoCoverRendererComponent} from '../double-renderer-no-cover/double-no-cover-renderer.component';
 import {SwipeEvent} from 'src/app/ng-swipe/ag-swipe.core';
@@ -67,6 +68,8 @@ import {SwipeDirective} from '../../../ng-swipe/ng-swipe.directive';
 import {LoadingComponent} from '../../../shared/loading/loading.component';
 import {translate, TranslocoDirective} from "@jsverse/transloco";
 import {shareReplay} from "rxjs/operators";
+import { GuidedViewChapterDto, GuidedViewPageDto } from '../../../_models/readers/guided-view';
+import { BookmarkInfo } from '../../../_models/manga-reader/bookmark-info';
 import {DblClickDirective} from "../../../_directives/dbl-click.directive";
 import {
   layoutModes,
@@ -130,7 +133,7 @@ const KEYBIND_TARGETS = [
     changeDetection: ChangeDetectionStrategy.OnPush,
     providers: [MangaReaderService],
   imports: [NgStyle, LoadingComponent, SwipeDirective, CanvasRendererComponent, SingleRendererComponent,
-    DoubleRendererComponent, DoubleReverseRendererComponent, DoubleNoCoverRendererComponent, InfiniteScrollerComponent,
+    DoubleRendererComponent, DoubleReverseRendererComponent, DoubleNoCoverRendererComponent, GuidedRendererComponent, InfiniteScrollerComponent,
     NgxSliderModule, ReactiveFormsModule, FittingIconPipe, ReaderModeIconPipe,
     FullscreenIconPipe, TranslocoDirective, PercentPipe, NgClass, AsyncPipe, DblClickDirective, NgbTooltip]
 })
@@ -146,12 +149,14 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
   readonly doubleRenderer = viewChild(DoubleRendererComponent);
   readonly doubleReverseRenderer = viewChild(DoubleReverseRendererComponent);
   readonly doubleNoCoverRenderer = viewChild(DoubleNoCoverRendererComponent);
+  readonly guidedRenderer = viewChild(GuidedRendererComponent);
 
   readonly imageElement = computed(() =>
     this.singleRenderer()?.imageElement()
     ?? this.doubleRenderer()?.imageElement()
     ?? this.doubleReverseRenderer()?.imageElement()
     ?? this.doubleNoCoverRenderer()?.imageElement()
+    ?? this.guidedRenderer()?.imageElement()
     ?? this.canvasRenderer()?.canvas());
 
   private readonly destroyRef = inject(DestroyRef);
@@ -248,6 +253,9 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
    * @remarks Used for rendering to screen.
    */
   canvasImage = new Image();
+
+  guidedMetadata: GuidedViewChapterDto | null = null;
+  guidedCurrentPageData: GuidedViewPageDto | null = null;
 
   /**
    * A circular array of size PREFETCH_PAGES. Maintains prefetched Images around the current page to load from to avoid loading animation.
@@ -777,6 +785,7 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
       tap(mode => {
         this.readerMode = mode;
         this.disableDoubleRendererIfScreenTooSmall();
+        this.fetchGuidedMetadata();
         this.cdRef.markForCheck();
       }),
       takeUntilDestroyed(this.destroyRef)
@@ -1163,6 +1172,7 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
 
       this.disableDoubleRendererIfScreenTooSmall();
       this.switchToWebtoonReaderIfPagesLikelyWebtoon();
+      this.fetchGuidedMetadata();
       this.cdRef.markForCheck();
 
       // From bookmarks, create map of pages to make lookup time O(1)
@@ -1423,6 +1433,12 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
       event.preventDefault();
     }
 
+    if (this.readerMode === ReaderMode.Guided && this.guidedRenderer()) {
+      if (this.guidedRenderer()!.nextPanel()) {
+        return;
+      }
+    }
+
     this.resetSwipeModifiers();
 
     this.isLoading = true;
@@ -1457,6 +1473,12 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
       event.preventDefault();
     }
 
+    if (this.readerMode === ReaderMode.Guided && this.guidedRenderer()) {
+      if (this.guidedRenderer()!.prevPanel()) {
+        return;
+      }
+    }
+
     this.resetSwipeModifiers();
 
     this.isLoading = true;
@@ -1482,6 +1504,46 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
 
     this.setPageNum(this.pageNum - pageAmount);
     this.loadPage();
+  }
+
+  fetchGuidedMetadata() {
+    this.guidedMetadata = null;
+    this.guidedCurrentPageData = null;
+    if (this.readerMode === ReaderMode.Guided && this.chapterId > 0) {
+      this.mangaReaderService.getGuidedView(this.chapterId).pipe(
+        takeUntilDestroyed(this.destroyRef)
+      ).subscribe({
+        next: (res) => {
+          if (res && res.pages && res.pages.length > 0) {
+            this.guidedMetadata = res;
+            this.updateGuidedPageData();
+            this.cdRef.markForCheck();
+          } else {
+            // Fall back to ordinary reading
+            this.guidedMetadata = null;
+          }
+        },
+        error: () => {
+          this.guidedMetadata = null;
+        }
+      });
+    }
+  }
+
+  updateGuidedPageData() {
+    if (this.guidedMetadata) {
+      const pageData = this.guidedMetadata.pages.find(p => p.pageIndex === this.pageNum);
+      this.guidedCurrentPageData = pageData || null;
+      if (this.guidedRenderer()) {
+        if (this.pagingDirection === PAGING_DIRECTION.BACKWARDS) {
+          this.guidedRenderer()!.enterLastPanel();
+        } else {
+          this.guidedRenderer()!.resetToOverview();
+        }
+      }
+    } else {
+      this.guidedCurrentPageData = null;
+    }
   }
 
   /**

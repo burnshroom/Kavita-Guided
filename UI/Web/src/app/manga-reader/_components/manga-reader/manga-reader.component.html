@@ -87,12 +87,17 @@
         </div>
 
         <div appDblClick (doubleClick)="bookmarkPage($event)" (singleClick)="toggleMenu()">
-          <app-single-renderer [image$]="currentImage$"
-                               [readerSettings$]="readerSettings$"
-                               [bookmark$]="showBookmarkEffect$"
-                               [pageNum$]="pageNum$"
-                               [showClickOverlay$]="showClickOverlay$"
-                               [readingProfile]="readingProfile" />
+          @if (readerMode === ReaderMode.Guided && guidedCurrentPageData) {
+            <app-guided-renderer [image$]="currentImage$"
+                                 [pageData]="guidedCurrentPageData" />
+          } @else {
+            <app-single-renderer [image$]="currentImage$"
+                                 [readerSettings$]="readerSettings$"
+                                 [bookmark$]="showBookmarkEffect$"
+                                 [pageNum$]="pageNum$"
+                                 [showClickOverlay$]="showClickOverlay$"
+                                 [readingProfile]="readingProfile" />
+          }
 
           <app-double-renderer [image$]="currentImage$"
                                [readerSettings$]="readerSettings$"

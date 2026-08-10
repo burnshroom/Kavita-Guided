@@ -6,12 +6,21 @@ import {ChapterInfo} from '../_models/chapter-info';
 import {DimensionMap} from '../_models/file-dimension';
 import {FITTING_OPTION} from '../_models/reader-enums';
 import {BookmarkInfo} from 'src/app/_models/manga-reader/bookmark-info';
+import {HttpClient} from '@angular/common/http';
+import {Observable} from 'rxjs';
+import {environment} from 'src/environments/environment';
+import {GuidedViewChapterDto} from 'src/app/_models/readers/guided-view';
 
 @Injectable({
   providedIn: 'root'
 })
 export class MangaReaderService {
   private readerService = inject(ReaderService);
+  private httpClient = inject(HttpClient);
+
+  getGuidedView(chapterId: number): Observable<GuidedViewChapterDto> {
+    return this.httpClient.get<GuidedViewChapterDto>(`${environment.apiUrl}/reader/guided-view?chapterId=${chapterId}`);
+  }
 
 
   private pageDimensions: DimensionMap = {};

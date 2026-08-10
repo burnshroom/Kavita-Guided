@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 
 namespace Kavita.Models.Entities.Enums;
 
@@ -9,5 +9,7 @@ public enum ReaderMode
     [Description("Up and Down")]
     UpDown = 1,
     [Description("Webtoon")]
-    Webtoon = 2
+    Webtoon = 2,
+    [Description("Guided View")]
+    Guided = 3
 }

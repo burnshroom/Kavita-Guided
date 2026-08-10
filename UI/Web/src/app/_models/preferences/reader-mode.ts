@@ -13,5 +13,9 @@ export enum ReaderMode {
     /**
      * Webtoon reading (scroll) with optional areas to tap
      */
-    Webtoon = 2
+    Webtoon = 2,
+    /**
+     * Guided View (per-panel reading)
+     */
+    Guided = 3
 }
