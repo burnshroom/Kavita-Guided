@@ -50,6 +50,11 @@ public class MangaFile : IEntityDate
     /// </summary>
     public string? GuidedViewMetadata { get; set; }
 
+    /// <summary>
+    /// User-authored Guided View override JSON. If non-null, overrides GuidedViewMetadata.
+    /// </summary>
+    public string? GuidedViewOverride { get; set; }
+
     public DateTime CreatedUtc { get; set; }
     public DateTime LastModifiedUtc { get; set; }
 

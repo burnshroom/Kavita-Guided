@@ -1,4 +1,4 @@
-using System.IO.Compression;
+﻿using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using Kavita.API.Services;
@@ -208,6 +208,43 @@ public sealed class ArchiveServiceGuidedViewTests : IDisposable
         var result = await _archiveService.ExtractGuidedViewManifestAsync(archivePath);
 
         Assert.Equal(GuidedViewParseStatus.Missing, result.Status);
+    }
+
+    [Fact]
+    public async Task GetReadingOrderImageEntriesAsync_ValidArchive_PreservesNestedPathsAndNaturalOrdering()
+    {
+        var archivePath = CreateArchiveWithoutManifest(".cbz", "dir/2.jpg", "dir/10.jpg", "1.jpg");
+
+        var result = await _archiveService.GetReadingOrderImageEntriesAsync(archivePath);
+
+        Assert.Null(result.Error);
+        Assert.Equal(3, result.Entries.Count);
+        Assert.Equal("1.jpg", result.Entries[0]);
+        Assert.Equal("dir/2.jpg", result.Entries[1]);
+        Assert.Equal("dir/10.jpg", result.Entries[2]);
+    }
+
+    [Fact]
+    public async Task GetReadingOrderImageEntriesAsync_DuplicateNormalizedPaths_ReturnsTypedFailure()
+    {
+        var archivePath = CreateArchiveWithoutManifest(".cbz", "01.jpg", "01.JPG");
+
+        var result = await _archiveService.GetReadingOrderImageEntriesAsync(archivePath);
+
+        Assert.NotNull(result.Error);
+        Assert.Empty(result.Entries);
+        Assert.Contains("duplicate", result.Error, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task GetReadingOrderImageEntriesAsync_CancellationRequested_ThrowsOperationCanceledException()
+    {
+        var archivePath = CreateArchiveWithoutManifest(".cbz", "01.jpg");
+        var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            _archiveService.GetReadingOrderImageEntriesAsync(archivePath, cts.Token));
     }
 
     private string CreateArchive(string extension, string manifest, params string[] imageEntries)

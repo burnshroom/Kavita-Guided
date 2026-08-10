@@ -60,7 +60,7 @@ public sealed class ProcessSeriesGuidedViewTests
             FullFilePath = dummyFilePath
         };
 
-        var mockCanonicalJson = "{\"version\":\"1.0\"}";
+        var mockCanonicalJson = "{\"version\":1,\"pages\":[]}";
         _archiveService.ExtractGuidedViewManifestAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(new GuidedViewParseResult(GuidedViewParseStatus.Valid, mockCanonicalJson));
 
@@ -102,6 +102,48 @@ public sealed class ProcessSeriesGuidedViewTests
 
         var file = Assert.Single(chapter.Files);
         Assert.Null(file.GuidedViewMetadata);
+    }
+
+    [Fact]
+    public async Task AddOrUpdateFileForChapterAsync_RetainsGuidedViewOverride()
+    {
+        var chapter = new Chapter { Id = 1, Range = "1", Files = [] };
+
+        var dummyFilePath = Assembly.GetExecutingAssembly().Location;
+        var info = new ParserInfo
+        {
+            Series = "Test Series",
+            Format = MangaFormat.Archive,
+            Filename = Path.GetFileName(dummyFilePath),
+            FullFilePath = dummyFilePath
+        };
+
+        var existingFile = new MangaFile
+        {
+            FilePath = info.FullFilePath,
+            Format = MangaFormat.Archive,
+            Pages = 1,
+            GuidedViewMetadata = "old",
+            GuidedViewOverride = "override"
+        };
+        chapter.Files.Add(existingFile);
+
+        _fileService.HasFileBeenModifiedSince(Arg.Any<string>(), Arg.Any<DateTime>()).Returns(true);
+
+        var mockCanonicalJson = "{\"version\":1,\"pages\":[]}";
+        _archiveService.ExtractGuidedViewManifestAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(new GuidedViewParseResult(GuidedViewParseStatus.Valid, mockCanonicalJson));
+
+        var method = typeof(ProcessSeries).GetMethod("AddOrUpdateFileForChapterAsync", BindingFlags.NonPublic | BindingFlags.Instance);
+        Assert.NotNull(method);
+
+        var task = (Task?)method.Invoke(_processSeries, [chapter, info, true, CancellationToken.None]);
+        Assert.NotNull(task);
+        await task;
+
+        var file = Assert.Single(chapter.Files);
+        Assert.Equal(mockCanonicalJson, file.GuidedViewMetadata);
+        Assert.Equal("override", file.GuidedViewOverride);
     }
 
     [Fact]

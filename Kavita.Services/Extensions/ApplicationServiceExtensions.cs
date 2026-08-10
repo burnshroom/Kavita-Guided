@@ -58,6 +58,7 @@ public static class ApplicationServiceExtensions
         services.AddScoped<IKoreaderService, KoreaderService>();
         services.AddScoped<IFontService, FontService>();
         services.AddScoped<IAnnotationService, AnnotationService>();
+        services.AddScoped<Kavita.Services.GuidedView.IGuidedViewValidator, Kavita.Services.GuidedView.GuidedViewValidator>();
         services.AddScoped<IOpdsService, OpdsService>();
         services.AddScoped<IOAuthService, OAuthService>();
 

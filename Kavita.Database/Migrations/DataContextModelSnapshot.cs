@@ -868,6 +868,9 @@ namespace Kavita.Database.Migrations
                     b.Property<string>("GuidedViewMetadata")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("GuidedViewOverride")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("KoreaderHash")
                         .HasColumnType("TEXT");
 

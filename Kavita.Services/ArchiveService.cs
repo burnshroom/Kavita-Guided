@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -645,5 +645,50 @@ public class ArchiveService(
         mediaErrorService.ReportMediaIssue(archivePath, MediaErrorProducer.ArchiveService,
             $"Invalid {GuidedViewFilename}", error);
         return new GuidedViewParseResult(status, null, error);
+    }
+
+    public Task<ArchiveImageEntriesResult> GetReadingOrderImageEntriesAsync(string archivePath, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (string.IsNullOrEmpty(archivePath) || !IsValidArchive(archivePath))
+        {
+            return Task.FromResult(new ArchiveImageEntriesResult { Error = "Invalid archive path." });
+        }
+
+        var extension = Path.GetExtension(archivePath);
+        if (!extension.Equals(".cbz", StringComparison.OrdinalIgnoreCase)
+            && !extension.Equals(".zip", StringComparison.OrdinalIgnoreCase))
+        {
+            return Task.FromResult(new ArchiveImageEntriesResult { Error = "Unsupported archive format. Only CBZ/ZIP are supported." });
+        }
+
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (CanOpen(archivePath) != ArchiveLibrary.Default)
+            {
+                return Task.FromResult(new ArchiveImageEntriesResult { Error = "Unsupported archive library." });
+            }
+
+            using var archive = ZipFile.OpenRead(archivePath);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var entries = archive.Entries
+                .Where(e => !string.IsNullOrEmpty(e.Name))
+                .Select(e => e.FullName)
+                .ToList();
+
+            var result = Kavita.Services.GuidedView.GuidedViewArchiveExtensions.GetImageEntriesInReadingOrder(entries);
+            return Task.FromResult(new ArchiveImageEntriesResult { Entries = result.Entries, Error = result.Error });
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "[GetReadingOrderImageEntriesAsync] Error reading archive");
+            return Task.FromResult(new ArchiveImageEntriesResult { Error = "Error reading archive." });
+        }
     }
 }

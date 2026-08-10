@@ -21,6 +21,7 @@ public interface IArchiveService
     ArchiveLibrary CanOpen(string archivePath);
     bool ArchiveNeedsFlattening(ZipArchive archive);
     Task<GuidedViewParseResult> ExtractGuidedViewManifestAsync(string archivePath, CancellationToken cancellationToken = default);
+    Task<ArchiveImageEntriesResult> GetReadingOrderImageEntriesAsync(string archivePath, CancellationToken cancellationToken = default);
     /// <summary>
     /// Creates a zip file form the listed files and outputs to the temp folder. This will combine into one zip of multiple zips.
     /// </summary>

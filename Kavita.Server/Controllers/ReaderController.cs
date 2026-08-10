@@ -47,10 +47,11 @@ public class ReaderController(ICacheService cacheService,
     IReaderService readerService, IBookmarkService bookmarkService, IEventHub eventHub,
     IScrobblingService scrobblingService,
     ILocalizationService localizationService,
-    IBookService bookService) : BaseApiController
+    IBookService bookService,
+    Kavita.Services.GuidedView.IGuidedViewValidator guidedViewValidator,
+    Kavita.API.Services.IArchiveService archiveService) : BaseApiController
 {
-    private const int MaxGuidedViewPanels = 20_000;
-    private const int MaxGuidedViewMetadataLength = 5 * 1024 * 1024;
+
 
     /// <summary>
     /// Returns guided view panels for a chapter
@@ -72,65 +73,33 @@ public class ReaderController(ICacheService cacheService,
         {
             if (file.Pages < 0 || pageOffset + file.Pages > int.MaxValue) return Ok(EmptyGuidedView(chapterId));
 
-            if (string.IsNullOrWhiteSpace(file.GuidedViewMetadata))
+            var effectiveJson = file.GuidedViewOverride ?? file.GuidedViewMetadata;
+            if (string.IsNullOrWhiteSpace(effectiveJson))
             {
                 pageOffset += file.Pages;
                 continue;
             }
 
-            if (file.GuidedViewMetadata.Length > MaxGuidedViewMetadataLength) return Ok(EmptyGuidedView(chapterId));
+            if (effectiveJson.Length > GuidedViewConstants.MaxGuidedViewMetadataLength) return Ok(EmptyGuidedView(chapterId));
 
-            GuidedViewCanonicalMetadata? metadata;
-            try
+            var parsedPages = guidedViewValidator.ValidateCanonicalMetadata(file, effectiveJson);
+            if (parsedPages == null)
             {
-                metadata = JsonSerializer.Deserialize<GuidedViewCanonicalMetadata>(file.GuidedViewMetadata);
-            }
-            catch (JsonException ex)
-            {
-                logger.LogWarning(ex, "Stored Guided View metadata for {FilePath} is invalid", file.FilePath);
                 return Ok(EmptyGuidedView(chapterId));
             }
 
-            if (metadata is not { Version: 1, Pages: not null }) return Ok(EmptyGuidedView(chapterId));
-
-            foreach (var page in metadata.Pages)
+            foreach (var page in parsedPages)
             {
-                if (page?.Panels == null || page.PageIndex < 0 || page.PageIndex >= file.Pages)
-                {
-                    return Ok(EmptyGuidedView(chapterId));
-                }
-
-                var pagePanels = new List<GuidedViewPanelDto>(page.Panels.Count);
-                foreach (var panel in page.Panels)
-                {
-                    if (panel == null
-                        || !double.IsFinite(panel.X) || !double.IsFinite(panel.Y)
-                        || !double.IsFinite(panel.Width) || !double.IsFinite(panel.Height)
-                        || panel.X < 0 || panel.Y < 0 || panel.Width <= 0 || panel.Height <= 0
-                        || panel.X + panel.Width > 1 || panel.Y + panel.Height > 1)
-                    {
-                        return Ok(EmptyGuidedView(chapterId));
-                    }
-
-                    pagePanels.Add(new GuidedViewPanelDto
-                    {
-                        X = panel.X,
-                        Y = panel.Y,
-                        Width = panel.Width,
-                        Height = panel.Height
-                    });
-                }
-
-                var globalPageIndex = (int) pageOffset + page.PageIndex;
+                var globalPageIndex = (int)pageOffset + page.PageIndex;
                 if (globalPages.ContainsKey(globalPageIndex)) continue; // Canonical natural-file order is first-wins.
 
-                totalPanels += pagePanels.Count;
-                if (totalPanels > MaxGuidedViewPanels) return Ok(EmptyGuidedView(chapterId));
+                totalPanels += page.Panels.Count;
+                if (totalPanels > GuidedViewConstants.MaxGuidedViewPanels) return Ok(EmptyGuidedView(chapterId));
 
                 globalPages.Add(globalPageIndex, new GuidedViewPageDto
                 {
                     PageIndex = globalPageIndex,
-                    Panels = pagePanels
+                    Panels = page.Panels.ToList()
                 });
             }
 
@@ -145,6 +114,128 @@ public class ReaderController(ICacheService cacheService,
     }
 
     private static GuidedViewChapterDto EmptyGuidedView(int chapterId) => new() { ChapterId = chapterId };
+
+    [Authorize(Roles = PolicyConstants.AdminRole)]
+    [ChapterAccess]
+    [HttpGet("guided-view/editable")]
+    public async Task<ActionResult<GuidedViewEditableChapterDto>> GetGuidedViewEditable(int chapterId, CancellationToken cancellationToken)
+    {
+        var chapter = await unitOfWork.ChapterRepository.GetChapterAsync(chapterId, Kavita.API.Repositories.ChapterIncludes.Files, cancellationToken);
+        if (chapter == null) return NotFound();
+
+        if (chapter.Files == null || chapter.Files.Count == 0)
+        {
+            return Ok(new GuidedViewEditableChapterDto { ChapterId = chapterId, Files = new List<GuidedViewEditableFileDto>() });
+        }
+
+        var sortedFiles = chapter.Files.OrderByNatural(f => f.FilePath).ToList();
+        var hasAnyOverride = sortedFiles.Any(f => f.GuidedViewOverride != null);
+        long pageOffset = 0;
+
+        var dtoFiles = new List<GuidedViewEditableFileDto>();
+
+        foreach (var file in sortedFiles)
+        {
+            if (file.Pages < 0 || pageOffset + file.Pages > int.MaxValue) return Conflict("Invalid page count.");
+
+            var fileDto = new GuidedViewEditableFileDto
+            {
+                MangaFileId = file.Id,
+                DisplayFileName = System.IO.Path.GetFileName(file.FilePath),
+                GlobalPageStart = (int)pageOffset,
+                PageCount = file.Pages
+            };
+
+            var imageEntriesResult = await archiveService.GetReadingOrderImageEntriesAsync(file.FilePath, cancellationToken);
+            if (imageEntriesResult.Error != null)
+            {
+                return Conflict($"Unreadable archive or error resolving image entries for {fileDto.DisplayFileName}: {imageEntriesResult.Error}");
+            }
+
+            var imageEntries = imageEntriesResult.Entries;
+            if (imageEntries.Count != file.Pages)
+            {
+                return Conflict($"Archive image-entry count ({imageEntries.Count}) does not match stored page count ({file.Pages}) for {fileDto.DisplayFileName}. Cannot safely map pages.");
+            }
+
+            GuidedViewSource source = GuidedViewSource.None;
+            var effectiveJson = file.GuidedViewOverride ?? file.GuidedViewMetadata;
+
+            if (file.GuidedViewOverride != null)
+            {
+                source = GuidedViewSource.Override;
+            }
+            else if (!string.IsNullOrWhiteSpace(file.GuidedViewMetadata))
+            {
+                source = GuidedViewSource.Embedded;
+            }
+
+            Dictionary<int, GuidedViewPageDto> pagesByLocalIndex = new();
+
+            if (!string.IsNullOrWhiteSpace(effectiveJson))
+            {
+                var parsedPages = guidedViewValidator.ValidateCanonicalMetadata(file, effectiveJson);
+                if (parsedPages == null)
+                {
+                    return Conflict($"Invalid or malformed Guided View metadata for {fileDto.DisplayFileName}.");
+                }
+
+                pagesByLocalIndex = parsedPages.GroupBy(p => p.PageIndex)
+                                               .ToDictionary(g => g.Key, g => g.First());
+            }
+
+            for (int localIndex = 0; localIndex < file.Pages; localIndex++)
+            {
+                var pageDto = new GuidedViewEditablePageDto
+                {
+                    GlobalPageIndex = (int)pageOffset + localIndex,
+                    LocalPageIndex = localIndex,
+                    ArchiveImageName = imageEntries[localIndex],
+                    Panels = pagesByLocalIndex.TryGetValue(localIndex, out var p) ? p.Panels.ToList() : new List<GuidedViewPanelDto>(),
+                    Source = source
+                };
+                fileDto.Pages.Add(pageDto);
+            }
+
+            dtoFiles.Add(fileDto);
+            pageOffset += file.Pages;
+        }
+
+        return Ok(new GuidedViewEditableChapterDto
+        {
+            ChapterId = chapterId,
+            HasAnyOverride = hasAnyOverride,
+            Files = dtoFiles
+        });
+    }
+
+    [Authorize(Roles = PolicyConstants.AdminRole)]
+    [ChapterAccess]
+    [HttpDelete("guided-view/override")]
+    public async Task<ActionResult> DeleteGuidedViewOverride(int chapterId, CancellationToken cancellationToken)
+    {
+        var chapter = await unitOfWork.ChapterRepository.GetChapterAsync(chapterId, Kavita.API.Repositories.ChapterIncludes.Files, cancellationToken);
+        if (chapter == null) return NotFound();
+
+        if (chapter.Files == null || chapter.Files.Count == 0) return NoContent();
+
+        var hasChanges = false;
+        foreach (var file in chapter.Files)
+        {
+            if (file.GuidedViewOverride != null)
+            {
+                file.GuidedViewOverride = null;
+                hasChanges = true;
+            }
+        }
+
+        if (hasChanges)
+        {
+            await unitOfWork.CommitAsync(cancellationToken);
+        }
+
+        return NoContent();
+    }
 
     /// <summary>
     /// Returns the PDF for the chapterId.
