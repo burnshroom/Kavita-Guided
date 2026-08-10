@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Hangfire;
@@ -13,6 +14,7 @@ using Kavita.API.Services.Plus;
 using Kavita.API.Services.Reading;
 using Kavita.API.Services.SignalR;
 using Kavita.Common;
+using Kavita.Common.Extensions;
 using Kavita.Models.Constants;
 using Kavita.Models.DTOs;
 using Kavita.Models.DTOs.Filtering.v2;
@@ -32,6 +34,7 @@ using Kavita.Services.Scanner;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
+using GuidedViewCanonicalMetadata = Kavita.Models.Metadata.GuidedView.GuidedViewCanonicalMetadata;
 
 namespace Kavita.Server.Controllers;
 
@@ -46,6 +49,102 @@ public class ReaderController(ICacheService cacheService,
     ILocalizationService localizationService,
     IBookService bookService) : BaseApiController
 {
+    private const int MaxGuidedViewPanels = 20_000;
+    private const int MaxGuidedViewMetadataLength = 5 * 1024 * 1024;
+
+    /// <summary>
+    /// Returns guided view panels for a chapter
+    /// </summary>
+    [ChapterAccess]
+    [SkipDeviceTracking]
+    [HttpGet("guided-view")]
+    public async Task<ActionResult<GuidedViewChapterDto>> GetGuidedView(int chapterId, CancellationToken cancellationToken)
+    {
+        var files = await unitOfWork.ChapterRepository.GetFilesForChapterAsync(chapterId, cancellationToken);
+        if (files == null || files.Count == 0) return Ok(EmptyGuidedView(chapterId));
+
+        var sortedFiles = files.OrderByNatural(f => f.FilePath).ToList();
+        var globalPages = new Dictionary<int, GuidedViewPageDto>();
+        long pageOffset = 0;
+        var totalPanels = 0;
+
+        foreach (var file in sortedFiles)
+        {
+            if (file.Pages < 0 || pageOffset + file.Pages > int.MaxValue) return Ok(EmptyGuidedView(chapterId));
+
+            if (string.IsNullOrWhiteSpace(file.GuidedViewMetadata))
+            {
+                pageOffset += file.Pages;
+                continue;
+            }
+
+            if (file.GuidedViewMetadata.Length > MaxGuidedViewMetadataLength) return Ok(EmptyGuidedView(chapterId));
+
+            GuidedViewCanonicalMetadata? metadata;
+            try
+            {
+                metadata = JsonSerializer.Deserialize<GuidedViewCanonicalMetadata>(file.GuidedViewMetadata);
+            }
+            catch (JsonException ex)
+            {
+                logger.LogWarning(ex, "Stored Guided View metadata for {FilePath} is invalid", file.FilePath);
+                return Ok(EmptyGuidedView(chapterId));
+            }
+
+            if (metadata is not { Version: 1, Pages: not null }) return Ok(EmptyGuidedView(chapterId));
+
+            foreach (var page in metadata.Pages)
+            {
+                if (page?.Panels == null || page.PageIndex < 0 || page.PageIndex >= file.Pages)
+                {
+                    return Ok(EmptyGuidedView(chapterId));
+                }
+
+                var pagePanels = new List<GuidedViewPanelDto>(page.Panels.Count);
+                foreach (var panel in page.Panels)
+                {
+                    if (panel == null
+                        || !double.IsFinite(panel.X) || !double.IsFinite(panel.Y)
+                        || !double.IsFinite(panel.Width) || !double.IsFinite(panel.Height)
+                        || panel.X < 0 || panel.Y < 0 || panel.Width <= 0 || panel.Height <= 0
+                        || panel.X + panel.Width > 1 || panel.Y + panel.Height > 1)
+                    {
+                        return Ok(EmptyGuidedView(chapterId));
+                    }
+
+                    pagePanels.Add(new GuidedViewPanelDto
+                    {
+                        X = panel.X,
+                        Y = panel.Y,
+                        Width = panel.Width,
+                        Height = panel.Height
+                    });
+                }
+
+                var globalPageIndex = (int) pageOffset + page.PageIndex;
+                if (globalPages.ContainsKey(globalPageIndex)) continue; // Canonical natural-file order is first-wins.
+
+                totalPanels += pagePanels.Count;
+                if (totalPanels > MaxGuidedViewPanels) return Ok(EmptyGuidedView(chapterId));
+
+                globalPages.Add(globalPageIndex, new GuidedViewPageDto
+                {
+                    PageIndex = globalPageIndex,
+                    Panels = pagePanels
+                });
+            }
+
+            pageOffset += file.Pages;
+        }
+
+        return Ok(new GuidedViewChapterDto
+        {
+            ChapterId = chapterId,
+            Pages = globalPages.Values.OrderBy(page => page.PageIndex).ToList()
+        });
+    }
+
+    private static GuidedViewChapterDto EmptyGuidedView(int chapterId) => new() { ChapterId = chapterId };
 
     /// <summary>
     /// Returns the PDF for the chapterId.

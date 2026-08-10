@@ -1,4 +1,4 @@
-﻿using System.IO.Abstractions.TestingHelpers;
+using System.IO.Abstractions.TestingHelpers;
 using Kavita.API.Services;
 using Kavita.Database.Tests;
 using Kavita.Models.Builders;
@@ -130,6 +130,61 @@ public class CacheServiceTests(ITestOutputHelper outputHelper): AbstractDbTest(o
     //     Assert.Empty(ds.GetFiles(filesystem.Path.Join(CacheDirectory, "1"), searchOption:SearchOption.AllDirectories));
     // }
 
+
+    [Fact]
+    public async Task Ensure_ExtractsFiles_InNaturalOrder()
+    {
+        var (unitOfWork, context, _) = await CreateDatabase();
+
+        var filesystem = CreateFileSystem();
+        var ds = new DirectoryService(Substitute.For<ILogger<DirectoryService>>(), filesystem);
+
+        var readingItemService = Substitute.For<IReadingItemService>();
+        var extractCalls = new System.Collections.Generic.List<(string Source, string Destination)>();
+        readingItemService.When(x => x.Extract(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<MangaFormat>(), Arg.Any<int>()))
+            .Do(callInfo =>
+            {
+                var source = callInfo.ArgAt<string>(0);
+                var destination = callInfo.ArgAt<string>(1);
+                extractCalls.Add((source, destination));
+                filesystem.AddFile(Path.Join(destination, "page.jpg"), new MockFileData(source));
+            });
+
+        var cacheService = new CacheService(_logger, unitOfWork, ds,
+            readingItemService,
+            Substitute.For<IBookmarkService>(), Substitute.For<ILocalizationService>());
+
+        var s = new SeriesBuilder("Test").Build();
+        var v = new VolumeBuilder("1").Build();
+        var c = new ChapterBuilder("1").Build();
+
+        // Add files in wrong order, e.g. 02 then 01
+        var f2 = new MangaFileBuilder($"{DataDirectory}02.cbz", MangaFormat.Archive).Build();
+        var f1 = new MangaFileBuilder($"{DataDirectory}01.cbz", MangaFormat.Archive).Build();
+        c.Files.Add(f2);
+        c.Files.Add(f1);
+
+        filesystem.AddFile($"{DataDirectory}02.cbz", new MockFileData(""));
+        filesystem.AddFile($"{DataDirectory}01.cbz", new MockFileData(""));
+
+        v.Chapters.Add(c);
+        s.Volumes.Add(v);
+        s.LibraryId = 1;
+        context.Series.Add(s);
+
+        await context.SaveChangesAsync();
+
+        await cacheService.Ensure(c.Id);
+
+        Assert.Equal(2, extractCalls.Count);
+        Assert.EndsWith("01.cbz", extractCalls[0].Source);
+        Assert.EndsWith("02.cbz", extractCalls[1].Source);
+        Assert.EndsWith("000", extractCalls[0].Destination);
+        Assert.EndsWith("001", extractCalls[1].Destination);
+
+        var cachedPages = cacheService.GetCachedPages(c.Id).Select(Path.GetFileName).ToList();
+        Assert.Equal(["000_001.jpg", "001_001.jpg"], cachedPages);
+    }
 
     #endregion
 
