@@ -1,4 +1,4 @@
-﻿
+
 using System;
 using System.IO;
 using Kavita.Models.Entities.Enums;
@@ -44,6 +44,11 @@ public class MangaFile : IEntityDate
     /// </summary>
     /// <remarks>This gets updated anytime the file is scanned</remarks>
     public DateTime LastModified { get; set; }
+
+    /// <summary>
+    /// JSON containing Guided View coordinate data, or null if un-parsed/missing.
+    /// </summary>
+    public string? GuidedViewMetadata { get; set; }
 
     public DateTime CreatedUtc { get; set; }
     public DateTime LastModifiedUtc { get; set; }

@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Threading;
 using System.Threading.Tasks;
 using Hangfire;
 using Kavita.API.Database;
@@ -27,6 +28,7 @@ using Kavita.Models.Entities.Enums;
 using Kavita.Models.Entities.Enums.Audit;
 using Kavita.Models.Entities.Person;
 using Kavita.Models.Metadata;
+using Kavita.Models.Metadata.GuidedView;
 using Kavita.Models.Parser;
 using Kavita.Services.Builders;
 using Kavita.Services.Extensions;
@@ -70,7 +72,8 @@ public class ProcessSeries(
     IReadingItemService readingItemService,
     IFileService fileService,
     IReadingListService readingListService,
-    IExternalMetadataService externalMetadataService)
+    IExternalMetadataService externalMetadataService,
+    IArchiveService archiveService)
     : IProcessSeries
 {
 
@@ -775,7 +778,7 @@ public class ProcessSeries(
 
 
             // Add files
-            AddOrUpdateFileForChapter(chapter, info, args.ForceUpdate);
+            await AddOrUpdateFileForChapterAsync(chapter, info, args.ForceUpdate, CancellationToken.None);
 
             chapter.Number = info.LowestChapter.ToString(CultureInfo.InvariantCulture);
             chapter.MinNumber = info.LowestChapter;
@@ -904,7 +907,7 @@ public class ProcessSeries(
         }
     }
 
-    private void AddOrUpdateFileForChapter(Chapter chapter, ParserInfo info, bool forceUpdate = false)
+    private async Task AddOrUpdateFileForChapterAsync(Chapter chapter, ParserInfo info, bool forceUpdate, CancellationToken cancellationToken)
     {
         chapter.Files ??= [];
         var existingFile = chapter.Files.SingleOrDefault(f => f.FilePath == info.FullFilePath);
@@ -923,6 +926,16 @@ public class ProcessSeries(
             existingFile.Bytes = fileInfo.Length;
             existingFile.KoreaderHash = KoreaderHelper.HashContents(existingFile.FilePath);
 
+            if (info.Format == MangaFormat.Archive)
+            {
+                var gvResult = await archiveService.ExtractGuidedViewManifestAsync(existingFile.FilePath, cancellationToken);
+                existingFile.GuidedViewMetadata = gvResult.Status == GuidedViewParseStatus.Valid ? gvResult.CanonicalJson : null;
+            }
+            else
+            {
+                existingFile.GuidedViewMetadata = null;
+            }
+
             // We skip updating DB here with last modified time so that metadata refresh can do it
         }
         else
@@ -933,6 +946,13 @@ public class ProcessSeries(
                 .WithBytes(fileInfo.Length)
                 .WithHash()
                 .Build();
+
+            if (info.Format == MangaFormat.Archive)
+            {
+                var gvResult = await archiveService.ExtractGuidedViewManifestAsync(file.FilePath, cancellationToken);
+                file.GuidedViewMetadata = gvResult.Status == GuidedViewParseStatus.Valid ? gvResult.CanonicalJson : null;
+            }
+
             chapter.Files.Add(file);
         }
     }

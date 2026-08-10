@@ -1,9 +1,10 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
 using System.Xml.Serialization;
@@ -13,6 +14,7 @@ using Kavita.Common.Extensions;
 using Kavita.Models.DTOs.Archive;
 using Kavita.Models.Entities.Enums;
 using Kavita.Models.Metadata;
+using Kavita.Models.Metadata.GuidedView;
 using Kavita.Services.Extensions;
 using Kavita.Services.Scanner;
 using Microsoft.Extensions.Logging;
@@ -33,6 +35,8 @@ public class ArchiveService(
     : IArchiveService
 {
     private const string ComicInfoFilename = "ComicInfo.xml";
+    private const string GuidedViewFilename = "GuidedView.json";
+    private const long MaxGuidedViewManifestBytes = 5 * 1024 * 1024;
 
     /// <summary>
     /// Checks if a File can be opened. Requires up to 2 opens of the filestream.
@@ -565,5 +569,81 @@ public class ArchiveService(
                 $"There was an error when extracting {archivePath}. Check the file exists, has read permissions or the server OS can support all path characters.");
         }
         logger.LogDebug("Extracted archive to {ExtractPath} in {ElapsedMilliseconds} milliseconds", extractPath, sw.ElapsedMilliseconds);
+    }
+
+    public async Task<GuidedViewParseResult> ExtractGuidedViewManifestAsync(string archivePath, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrEmpty(archivePath) || !IsValidArchive(archivePath))
+        {
+            return new GuidedViewParseResult(GuidedViewParseStatus.Missing);
+        }
+
+        var extension = Path.GetExtension(archivePath);
+        if (!extension.Equals(".cbz", StringComparison.OrdinalIgnoreCase)
+            && !extension.Equals(".zip", StringComparison.OrdinalIgnoreCase))
+        {
+            return new GuidedViewParseResult(GuidedViewParseStatus.Missing);
+        }
+
+        try
+        {
+            if (CanOpen(archivePath) != ArchiveLibrary.Default)
+            {
+                return new GuidedViewParseResult(GuidedViewParseStatus.Missing);
+            }
+
+            using var archive = ZipFile.OpenRead(archivePath);
+            var entries = archive.Entries
+                .Where(e => !string.IsNullOrEmpty(e.Name))
+                .ToList();
+            var manifestEntries = entries
+                .Where(e => e.FullName.Equals(GuidedViewFilename, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            if (manifestEntries.Count == 0) return new GuidedViewParseResult(GuidedViewParseStatus.Missing);
+            if (manifestEntries.Count > 1)
+            {
+                return ReportGuidedViewIssue(archivePath, GuidedViewParseStatus.Invalid,
+                    $"Archive contains more than one root {GuidedViewFilename} entry.");
+            }
+
+            var entry = manifestEntries[0];
+            if (entry.Length > MaxGuidedViewManifestBytes)
+            {
+                return ReportGuidedViewIssue(archivePath, GuidedViewParseStatus.TooLarge,
+                    $"{GuidedViewFilename} exceeds the {MaxGuidedViewManifestBytes} byte limit.");
+            }
+
+            await using var stream = entry.Open();
+            var result = await GuidedView.GuidedViewArchiveExtensions.ParseGuidedViewManifestStreamAsync(
+                stream, entries.Select(e => e.FullName), cancellationToken);
+
+            if (result.Status is GuidedViewParseStatus.Invalid or GuidedViewParseStatus.UnsupportedVersion or GuidedViewParseStatus.TooLarge)
+            {
+                return ReportGuidedViewIssue(archivePath, result.Status,
+                    result.Error ?? $"{GuidedViewFilename} could not be parsed.");
+            }
+
+            return result;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "[ExtractGuidedViewManifestAsync] Error reading archive {ArchivePath}", archivePath);
+            mediaErrorService.ReportMediaIssue(archivePath, MediaErrorProducer.ArchiveService,
+                $"Unable to read {GuidedViewFilename}", ex);
+            return new GuidedViewParseResult(GuidedViewParseStatus.Invalid, null, ex.Message);
+        }
+    }
+
+    private GuidedViewParseResult ReportGuidedViewIssue(string archivePath, GuidedViewParseStatus status, string error)
+    {
+        logger.LogWarning("[ExtractGuidedViewManifestAsync] {Error} Archive: {ArchivePath}", error, archivePath);
+        mediaErrorService.ReportMediaIssue(archivePath, MediaErrorProducer.ArchiveService,
+            $"Invalid {GuidedViewFilename}", error);
+        return new GuidedViewParseResult(status, null, error);
     }
 }
