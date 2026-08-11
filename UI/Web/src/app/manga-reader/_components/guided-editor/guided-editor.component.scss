@@ -41,13 +41,12 @@
   cursor: move;
   touch-action: none;
   z-index: 10;
-  
+
   &.selected {
     border-color: rgba(255, 100, 0, 1);
     background-color: rgba(255, 100, 0, 0.3);
     z-index: 20;
   }
-  
   &.drawing {
     border: 2px dashed rgba(255, 255, 255, 0.9);
     background-color: rgba(255, 255, 255, 0.2);
@@ -75,7 +74,7 @@
   border: 1px solid black;
   border-radius: 50%;
   z-index: 30;
-  
+
   &.nw {
     top: -6px;
     left: -6px;

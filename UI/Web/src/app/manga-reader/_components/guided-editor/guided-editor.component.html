@@ -13,14 +13,14 @@
           {{ file.displayFileName }}
         </option>
       </select>
-      
+
       <span *ngIf="currentFile" class="me-2">
         {{t('page-indicator')}} {{ currentPageIndex + 1 }} / {{ currentFile.pages.length }}
       </span>
       <span class="badge bg-info">{{t('source')}} {{t('source-' + sourceName.toLowerCase())}}</span>
       <span *ngIf="isDirty" class="badge bg-warning text-dark ms-2">{{t('unsaved-changes-badge')}}</span>
     </div>
-    
+
     <div>
       <button class="btn btn-secondary btn-sm me-1" (click)="prevPage()" [disabled]="isOperationActive || (currentFileIndex === 0 && currentPageIndex === 0)">{{t('prev-page')}}</button>
       <button class="btn btn-secondary btn-sm me-2" (click)="nextPage()" [disabled]="isOperationActive || (currentFileIndex === draft.files.length - 1 && currentFile && currentPageIndex === currentFile.pages.length - 1)">{{t('next-page')}}</button>
@@ -30,27 +30,27 @@
   <div class="d-flex flex-column flex-md-row flex-grow-1 main-content-wrapper">
     <!-- Main Stage -->
     <div class="stage-container flex-grow-1 bg-dark d-flex justify-content-center">
-      
+
       <div class="position-relative d-inline-block m-auto" style="max-width: 100%;">
-        
+
         <!-- Loading state -->
         <div *ngIf="!imageLoaded && !imageFailed && hasData" class="d-flex justify-content-center align-items-center" style="min-width: 300px; min-height: 300px;">
           <div class="spinner-border text-light" role="status">
             <span class="visually-hidden">{{t('loading-image')}}</span>
           </div>
         </div>
-        
+
         <!-- Empty state -->
         <div *ngIf="!hasData" class="d-flex justify-content-center align-items-center text-muted p-4 text-center" style="min-width: 300px; min-height: 300px;">
           {{t('empty-state-message')}}
         </div>
-        
+
         <!-- Failure state -->
         <div *ngIf="imageFailed" class="d-flex justify-content-center align-items-center text-danger p-4" style="min-width: 300px; min-height: 300px; border: 1px dashed red;">
           {{t('image-load-failure')}}
         </div>
 
-        <img *ngIf="imageUrl && !imageFailed" [src]="imageUrl" class="img-fluid stage-image" #imageStage 
+        <img *ngIf="imageUrl && !imageFailed" [src]="imageUrl" class="img-fluid stage-image" #imageStage
              (load)="onImageLoad()" (error)="onImageError()"
              [class.d-none]="!imageLoaded"
              (pointerdown)="onPointerDown($event)"
@@ -65,9 +65,9 @@
                [style.width]="panel.width * 100 + '%'"
                [style.height]="panel.height * 100 + '%'"
                (pointerdown)="onPanelPointerDown($event, i)">
-               
+
                <div class="panel-label">{{ i + 1 }}</div>
-               
+
                <!-- Resize handles for selected -->
                <ng-container *ngIf="selectedPanelIndex === i">
                  <div class="resize-handle nw" (pointerdown)="onResizePointerDown($event, i, 'nw')"></div>
@@ -98,24 +98,24 @@
         <h5>{{t('actions')}}</h5>
         <button class="btn btn-primary w-100 mb-2" (click)="save()" [disabled]="!isDirty || isOperationActive || !hasData">{{t('save-overrides')}}</button>
         <button class="btn btn-danger w-100 mb-2" (click)="revert()" [disabled]="!draft.hasAnyOverride || isOperationActive || !hasData">{{t('revert-overrides')}}</button>
-        
+
         <hr/>
-        
+
         <button class="btn btn-outline-secondary w-100 mb-2" (click)="importFile()" [disabled]="isOperationActive || !hasData">{{t('import-json')}}</button>
         <input type="file" #fileInput accept=".json,application/json" class="d-none" (change)="onFileSelected($event)" [attr.aria-label]="t('file-selector-label')">
-        
+
         <button class="btn btn-outline-secondary w-100" (click)="exportFile()" [disabled]="isOperationActive || !hasData">{{t('export-json')}}</button>
       </div>
 
       <h5 class="mt-2">{{t('panels-heading', { count: currentPanels.length })}}</h5>
       <div class="panel-list flex-grow-1 overflow-auto">
         <div class="panel-list-item d-flex align-items-center justify-content-between border p-2 mb-1"
-             *ngFor="let panel of currentPanels; let i = index"
+              *ngFor="let panel of currentPanels; let i = index"
              [ngClass]="{'bg-primary text-white': selectedPanelIndex === i}"
              (click)="selectPanel(i)">
-             
+
              <span>{{t('panel-item', { num: i + 1 })}}</span>
-             
+
              <div class="d-flex" *ngIf="selectedPanelIndex === i">
                <button class="btn btn-sm btn-light p-1 me-1 lh-1" (click)="movePanelUp(i); $event.stopPropagation()" [disabled]="i === 0 || isOperationActive" title="{{t('move-up-tooltip')}}">
                  <i class="fa-solid fa-arrow-up" aria-hidden="true"></i>
@@ -135,7 +135,7 @@
           {{t('no-panels')}}
         </div>
       </div>
-      
+
     </div>
   </div>
 </div>
@@ -147,4 +147,3 @@
 </div>
 
 </ng-container>
-

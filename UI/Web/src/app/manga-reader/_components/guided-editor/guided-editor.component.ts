@@ -51,12 +51,12 @@ export class GuidedEditorComponent implements OnInit {
   @ViewChild('fileInput', { static: false }) fileInput!: ElementRef<HTMLInputElement>;
 
   draft: GuidedViewEditableChapterDto | null = null;
-  
+
   currentFileIndex = 0;
   currentPageIndex = 0; // Local index within file
-  
+
   selectedPanelIndex: number | null = null;
-  
+
   private baselineData: string = '';
 
   get isDirty(): boolean {
@@ -69,7 +69,7 @@ export class GuidedEditorComponent implements OnInit {
   isReverting = false;
   isExporting = false;
   isConfirming = false;
-  
+
   get isOperationActive(): boolean {
     return this.isLoading || this.isSaving || this.isImporting || this.isReverting || this.isExporting || this.isConfirming;
   }
@@ -107,7 +107,7 @@ export class GuidedEditorComponent implements OnInit {
     if (this.isLoading) return;
     this.cancelInteraction();
     this.isLoading = true;
-    
+
     this.mangaReaderService.getEditableGuidedView(this.chapterId()).pipe(
       takeUntilDestroyed(this.destroyRef),
       finalize(() => this.isLoading = false)
@@ -116,7 +116,7 @@ export class GuidedEditorComponent implements OnInit {
         this.cancelInteraction();
         this.draft = JSON.parse(JSON.stringify(data));
         this.baselineData = JSON.stringify(this.getCleanSaveDto());
-        
+
         this.currentFileIndex = 0;
         this.currentPageIndex = 0;
         this.selectedPanelIndex = null;
@@ -195,7 +195,7 @@ export class GuidedEditorComponent implements OnInit {
   prevPage() {
     if (this.isOperationActive) return;
     if (this.isInteractionActive()) this.cancelInteraction();
-    
+
     if (this.currentPageIndex > 0) {
       this.currentPageIndex--;
       this.selectedPanelIndex = null;
@@ -259,7 +259,7 @@ export class GuidedEditorComponent implements OnInit {
         panel.height = this.originalPanelRect.height;
       }
     }
-    
+
     if (this.captureElement && this.activePointerId !== null) {
       try { this.captureElement.releasePointerCapture(this.activePointerId); } catch {}
     }
@@ -300,7 +300,7 @@ export class GuidedEditorComponent implements OnInit {
     if (this.isOperationActive) return;
     // Only left click or primary touch
     if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return;
-    
+
     const target = event.target as HTMLElement;
     if (target.classList.contains('resize-handle')) {
       // Handled by resize pointerdown
@@ -313,18 +313,18 @@ export class GuidedEditorComponent implements OnInit {
 
     // Start drawing
     if (!this.imageLoaded || this.imageFailed) return;
-    
+
     const rect = this.imageStage.nativeElement.getBoundingClientRect();
     if (!Number.isFinite(rect.width) || rect.width <= 0 || !Number.isFinite(rect.height) || rect.height <= 0) return;
 
     const coords = this.getNormalizedCoordinates(event);
     if (!coords) return;
-    
+
     event.preventDefault();
     this.captureElement = this.imageStage.nativeElement;
     this.activePointerId = event.pointerId;
     this.captureElement.setPointerCapture(this.activePointerId);
-    
+
     const { x, y } = coords;
     this.isDrawing = true;
     this.drawStartX = x;
@@ -339,19 +339,19 @@ export class GuidedEditorComponent implements OnInit {
     if (!this.imageLoaded || this.imageFailed) return;
     const coords = this.getNormalizedCoordinates(event);
     if (!coords) return;
-    
+
     event.preventDefault();
     event.stopPropagation();
-    
+
     this.selectedPanelIndex = index;
     const panel = this.currentPanels[index];
-    
+
     this.isMoving = true;
     const { x, y } = coords;
     this.moveStartX = x;
     this.moveStartY = y;
     this.originalPanelRect = { ...panel };
-    
+
     this.captureElement = event.target as HTMLElement;
     this.activePointerId = event.pointerId;
     this.captureElement.setPointerCapture(this.activePointerId);
@@ -363,20 +363,20 @@ export class GuidedEditorComponent implements OnInit {
     if (!this.imageLoaded || this.imageFailed) return;
     const coords = this.getNormalizedCoordinates(event);
     if (!coords) return;
-    
+
     event.preventDefault();
     event.stopPropagation();
-    
+
     this.selectedPanelIndex = index;
     const panel = this.currentPanels[index];
-    
+
     this.isResizing = true;
     this.resizeHandle = handle;
     const { x, y } = coords;
     this.moveStartX = x;
     this.moveStartY = y;
     this.originalPanelRect = { ...panel };
-    
+
     this.captureElement = event.target as HTMLElement;
     this.activePointerId = event.pointerId;
     this.captureElement.setPointerCapture(this.activePointerId);
@@ -401,7 +401,7 @@ export class GuidedEditorComponent implements OnInit {
       const { x, y } = coords;
       const dx = x - this.moveStartX;
       const dy = y - this.moveStartY;
-      
+
       const panel = this.currentPanels[this.selectedPanelIndex];
       panel.x = this.clamp(this.originalPanelRect.x + dx, 0, 1 - panel.width);
       panel.y = this.clamp(this.originalPanelRect.y + dy, 0, 1 - panel.height);
@@ -411,10 +411,10 @@ export class GuidedEditorComponent implements OnInit {
       const { x, y } = coords;
       const dx = x - this.moveStartX;
       const dy = y - this.moveStartY;
-      
+
       const panel = this.currentPanels[this.selectedPanelIndex];
       const orig = this.originalPanelRect;
-      
+
       if (this.resizeHandle === 'nw') {
         panel.x = this.clamp(orig.x + dx, 0, orig.x + orig.width - 0.005);
         panel.y = this.clamp(orig.y + dy, 0, orig.y + orig.height - 0.005);
@@ -447,7 +447,7 @@ export class GuidedEditorComponent implements OnInit {
       this.isDrawing = false;
       const rect = this.currentDrawRect;
       this.currentDrawRect = null;
-      
+
       // Reject too small
       if (rect.width > 0.005 && rect.height > 0.005) {
         this.currentPanels.push({
@@ -616,7 +616,7 @@ export class GuidedEditorComponent implements OnInit {
       const file = input.files[0];
       const fileId = this.currentFile.mangaFileId;
       const targetGlobalPage = this.currentPage?.globalPageIndex;
-      
+
       this.mangaReaderService.importGuidedViewOverride(fileId, file).pipe(
         takeUntilDestroyed(this.destroyRef),
         finalize(() => this.isImporting = false)
@@ -681,6 +681,3 @@ export class GuidedEditorComponent implements OnInit {
     }
   }
 }
-
-
-
