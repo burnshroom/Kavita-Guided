@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.IO.Compression;
+using System.Threading;
 using System.Threading.Tasks;
 using Kavita.Common;
 using Kavita.Models.DTOs.Archive;
 using Kavita.Models.Entities.Enums;
 using Kavita.Models.Metadata;
+using Kavita.Models.Metadata.GuidedView;
 
 namespace Kavita.API.Services;
 
@@ -18,6 +20,8 @@ public interface IArchiveService
     ComicInfo? GetComicInfo(string archivePath);
     ArchiveLibrary CanOpen(string archivePath);
     bool ArchiveNeedsFlattening(ZipArchive archive);
+    Task<GuidedViewParseResult> ExtractGuidedViewManifestAsync(string archivePath, CancellationToken cancellationToken = default);
+    Task<ArchiveImageEntriesResult> GetReadingOrderImageEntriesAsync(string archivePath, CancellationToken cancellationToken = default);
     /// <summary>
     /// Creates a zip file form the listed files and outputs to the temp folder. This will combine into one zip of multiple zips.
     /// </summary>

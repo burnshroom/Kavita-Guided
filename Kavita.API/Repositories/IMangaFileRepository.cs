@@ -10,4 +10,5 @@ public interface IMangaFileRepository
     void Update(MangaFile file);
     Task<IList<MangaFile>> GetAllWithMissingExtension(CancellationToken ct = default);
     Task<MangaFile?> GetByKoreaderHash(string hash, CancellationToken ct = default);
+    Task<MangaFile?> GetByIdTrackedAsync(int mangaFileId, CancellationToken ct = default);
 }

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -172,7 +172,7 @@ public class CacheService(
                 }
             }
 
-            var files = chapter?.Files.ToList();
+            var files = chapter?.Files.OrderByNatural(file => file.FilePath).ToList();
             await ExtractChapterFiles(extractPath, files, extractPdfToImages);
         } finally {
             extractLock.Release();
@@ -207,11 +207,12 @@ public class CacheService(
             }
             else
             {
-                foreach (var file in files)
+                for (var fileIndex = 0; fileIndex < files.Count; fileIndex++)
                 {
+                    var file = files[fileIndex];
                     if (fileCount > 1)
                     {
-                        extraPath = file.Id + string.Empty;
+                        extraPath = fileIndex.ToString("D3");
                     }
                     readingItemService.Extract(file.FilePath, Path.Join(extractPath, extraPath), MangaFormat.Image, files.Count);
                 }
@@ -220,11 +221,12 @@ public class CacheService(
 
         }
 
-        foreach (var file in files)
+        for (var fileIndex = 0; fileIndex < files.Count; fileIndex++)
         {
+            var file = files[fileIndex];
             if (fileCount > 1)
             {
-                extraPath = file.Id + string.Empty;
+                extraPath = fileIndex.ToString("D3");
             }
 
             if (!directoryService.FileSystem.Path.Exists(file.FilePath))

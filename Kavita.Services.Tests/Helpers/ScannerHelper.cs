@@ -80,7 +80,7 @@ public class ScannerHelper
             Substitute.For<IEventHub>(),
             ds, Substitute.For<ICacheHelper>(), readingItemService, new FileService(fs),
             Substitute.For<IReadingListService>(),
-            Substitute.For<IExternalMetadataService>());
+            Substitute.For<IExternalMetadataService>(), archiveService);
 
         var serviceProvider = Substitute.For<IServiceProvider>();
         serviceProvider.GetService(typeof(IUnitOfWork)).Returns(_unitOfWork);

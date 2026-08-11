@@ -51,22 +51,27 @@ import {LayoutMode} from '../../_models/layout-mode';
 import {FITTING_OPTION, PAGING_DIRECTION} from '../../_models/reader-enums';
 import {ReaderSetting} from '../../_models/reader-setting';
 import {MangaReaderService} from '../../_service/manga-reader.service';
+import {ModalService} from 'src/app/_services/modal.service';
+import {GuidedEditorComponent} from '../guided-editor/guided-editor.component';
 import {CanvasRendererComponent} from '../canvas-renderer/canvas-renderer.component';
 import {DoubleRendererComponent} from '../double-renderer/double-renderer.component';
 import {DoubleReverseRendererComponent} from '../double-reverse-renderer/double-reverse-renderer.component';
 import {SingleRendererComponent} from '../single-renderer/single-renderer.component';
+import {GuidedRendererComponent} from '../guided-renderer/guided-renderer.component';
 import {ChapterInfo} from '../../_models/chapter-info';
 import {DoubleNoCoverRendererComponent} from '../double-renderer-no-cover/double-no-cover-renderer.component';
 import {SwipeEvent} from 'src/app/ng-swipe/ag-swipe.core';
 import {takeUntilDestroyed} from "@angular/core/rxjs-interop";
 import {FullscreenIconPipe} from '../../../_pipes/fullscreen-icon.pipe';
 import {ReaderModeIconPipe} from '../../../_pipes/reader-mode-icon.pipe';
+import {ReaderModePipe} from '../../../_pipes/reading-mode.pipe';
 import {FittingIconPipe} from '../../../_pipes/fitting-icon.pipe';
 import {InfiniteScrollerComponent} from '../infinite-scroller/infinite-scroller.component';
 import {SwipeDirective} from '../../../ng-swipe/ng-swipe.directive';
 import {LoadingComponent} from '../../../shared/loading/loading.component';
 import {translate, TranslocoDirective} from "@jsverse/transloco";
 import {shareReplay} from "rxjs/operators";
+import { GuidedViewChapterDto, GuidedViewPageDto } from '../../../_models/readers/guided-view';
 import {DblClickDirective} from "../../../_directives/dbl-click.directive";
 import {
   layoutModes,
@@ -130,8 +135,8 @@ const KEYBIND_TARGETS = [
     changeDetection: ChangeDetectionStrategy.OnPush,
     providers: [MangaReaderService],
   imports: [NgStyle, LoadingComponent, SwipeDirective, CanvasRendererComponent, SingleRendererComponent,
-    DoubleRendererComponent, DoubleReverseRendererComponent, DoubleNoCoverRendererComponent, InfiniteScrollerComponent,
-    NgxSliderModule, ReactiveFormsModule, FittingIconPipe, ReaderModeIconPipe,
+    DoubleRendererComponent, DoubleReverseRendererComponent, DoubleNoCoverRendererComponent, GuidedRendererComponent, InfiniteScrollerComponent,
+    NgxSliderModule, ReactiveFormsModule, FittingIconPipe, ReaderModeIconPipe, ReaderModePipe,
     FullscreenIconPipe, TranslocoDirective, PercentPipe, NgClass, AsyncPipe, DblClickDirective, NgbTooltip]
 })
 export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
@@ -146,12 +151,14 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
   readonly doubleRenderer = viewChild(DoubleRendererComponent);
   readonly doubleReverseRenderer = viewChild(DoubleReverseRendererComponent);
   readonly doubleNoCoverRenderer = viewChild(DoubleNoCoverRendererComponent);
+  readonly guidedRenderer = viewChild(GuidedRendererComponent);
 
   readonly imageElement = computed(() =>
     this.singleRenderer()?.imageElement()
     ?? this.doubleRenderer()?.imageElement()
     ?? this.doubleReverseRenderer()?.imageElement()
     ?? this.doubleNoCoverRenderer()?.imageElement()
+    ?? this.guidedRenderer()?.imageElement()
     ?? this.canvasRenderer()?.canvas());
 
   private readonly destroyRef = inject(DestroyRef);
@@ -161,6 +168,7 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
   private readonly formBuilder = inject(FormBuilder);
   private readonly navService = inject(NavService);
   private readonly memberService = inject(MemberService);
+  private readonly modalService = inject(ModalService);
   private readonly cdRef = inject(ChangeDetectorRef);
   private readonly toastr = inject(ToastrService);
   private readonly readingProfileService = inject(ReadingProfileService);
@@ -238,6 +246,7 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
 
   isLoading = true;
   hasBookmarkRights = computed(() => this.accountService.hasBookmarkRole() || this.accountService.hasAdminRole());
+  hasAdminRole = computed(() => this.accountService.hasAdminRole());
 
 
   getPageFn!: (pageNum: number) => HTMLImageElement;
@@ -248,6 +257,11 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
    * @remarks Used for rendering to screen.
    */
   canvasImage = new Image();
+
+  guidedMetadata: GuidedViewChapterDto | null = null;
+  guidedCurrentPageData: GuidedViewPageDto | null = null;
+  guidedEnterAtLastPanel = false;
+  private guidedRequestId = 0;
 
   /**
    * A circular array of size PREFETCH_PAGES. Maintains prefetched Images around the current page to load from to avoid loading animation.
@@ -575,6 +589,43 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
     );
   }
 
+  openGuidedEditor() {
+    if (!this.hasAdminRole()) return;
+
+    const previousKeybindState = this.keyBindService.disabled();
+    this.keyBindService.disabled.set(true);
+
+    try {
+      const modalRef = this.modalService.open(GuidedEditorComponent, { size: 'fullscreen', backdrop: 'static', keyboard: false });
+      modalRef.setInput('chapterId', this.chapterId);
+      modalRef.setInput('initialPage', this.pageNum);
+      const editorChapterId = this.chapterId;
+
+      modalRef.result.then((changed: boolean) => {
+        if (changed) {
+          const requestId = ++this.guidedRequestId;
+          this.mangaReaderService.getGuidedView(editorChapterId).subscribe({
+            next: (res) => {
+              if (requestId !== this.guidedRequestId || editorChapterId !== this.chapterId) return;
+              this.guidedMetadata = res;
+              this.updateGuidedPageData();
+              this.cdRef.detectChanges();
+            },
+            error: () => {
+              // Do not erase previously working Guided metadata on transient failure
+              if (requestId !== this.guidedRequestId || editorChapterId !== this.chapterId) return;
+              this.cdRef.detectChanges();
+            }
+          });
+        }
+      }).finally(() => {
+        this.keyBindService.disabled.set(previousKeybindState);
+      });
+    } catch {
+      this.keyBindService.disabled.set(previousKeybindState);
+    }
+  }
+
   ngOnInit(): void {
     const libraryId = this.route.snapshot.paramMap.get('libraryId');
     const seriesId = this.route.snapshot.paramMap.get('seriesId');
@@ -777,6 +828,7 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
       tap(mode => {
         this.readerMode = mode;
         this.disableDoubleRendererIfScreenTooSmall();
+        this.fetchGuidedMetadata();
         this.cdRef.markForCheck();
       }),
       takeUntilDestroyed(this.destroyRef)
@@ -903,11 +955,12 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   createReaderSettingsUpdate() {
+    const guidedMode = this.readerMode === ReaderMode.Guided;
     return {
-      pageSplit: parseInt(this.generalSettingsForm.get('pageSplitOption')?.value, 10),
+      pageSplit: guidedMode ? PageSplitOption.NoSplit : parseInt(this.generalSettingsForm.get('pageSplitOption')?.value, 10),
       fitting: (this.generalSettingsForm.get('fittingOption')?.value as FITTING_OPTION),
       widthSlider: this.generalSettingsForm.get('widthSlider')?.value,
-      layoutMode: this.layoutMode,
+      layoutMode: guidedMode ? LayoutMode.Single : this.layoutMode,
       darkness: parseInt(this.generalSettingsForm.get('darkness')?.value + '', 10) || 100,
       pagingDirection: this.pagingDirection,
       readerMode: this.readerMode,
@@ -918,14 +971,14 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
   // If we are in double mode, we need to check if our current page is on a right edge or not, if so adjust by decrementing by 1
   adjustPagesForDoubleRenderer(pageNum: number) {
     if (pageNum === this.maxPages - 1) return pageNum;
-    if (this.readerMode !== ReaderMode.Webtoon && this.layoutMode !== LayoutMode.Single) {
+    if (this.readerMode !== ReaderMode.Webtoon && this.readerMode !== ReaderMode.Guided && this.layoutMode !== LayoutMode.Single) {
       return this.mangaReaderService.adjustForDoubleReader(pageNum);
     }
     return pageNum;
   }
 
   switchToWebtoonReaderIfPagesLikelyWebtoon() {
-    if (this.readerMode === ReaderMode.Webtoon) return;
+    if (this.readerMode === ReaderMode.Webtoon || this.readerMode === ReaderMode.Guided) return;
     if (!this.readingProfile!.allowAutomaticWebtoonReaderDetection) return;
 
     if (this.mangaReaderService.shouldBeWebtoonMode()) {
@@ -944,7 +997,7 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
       this.cdRef.markForCheck();
       return;
     }
-    if (this.layoutMode === LayoutMode.Single || this.readerMode === ReaderMode.Webtoon) return;
+    if (this.layoutMode === LayoutMode.Single || this.readerMode === ReaderMode.Webtoon || this.readerMode === ReaderMode.Guided) return;
 
     this.generalSettingsForm.get('layoutMode')?.setValue(LayoutMode.Single);
     this.generalSettingsForm.get('layoutMode')?.disable();
@@ -971,10 +1024,6 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
     if (!img || forceNew) {
       img = new Image();
       img.src = this.getPageUrl(pageNum, chapterId);
-      img.onload = (evt) => {
-        this.currentImage.next(img!);
-        this.cdRef.markForCheck();
-      }
     }
 
     return img;
@@ -1163,6 +1212,7 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
 
       this.disableDoubleRendererIfScreenTooSmall();
       this.switchToWebtoonReaderIfPagesLikelyWebtoon();
+      this.fetchGuidedMetadata();
       this.cdRef.markForCheck();
 
       // From bookmarks, create map of pages to make lookup time O(1)
@@ -1423,6 +1473,12 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
       event.preventDefault();
     }
 
+    if (this.readerMode === ReaderMode.Guided && this.guidedRenderer()) {
+      if (this.guidedRenderer()!.nextPanel()) {
+        return;
+      }
+    }
+
     this.resetSwipeModifiers();
 
     this.isLoading = true;
@@ -1430,15 +1486,15 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
 
     this.pagingDirectionSubject.next(PAGING_DIRECTION.FORWARD);
 
-    const pageAmount = Math.max(this.canvasRenderer()!.getPageAmount(PAGING_DIRECTION.FORWARD), this.singleRenderer()!.getPageAmount(PAGING_DIRECTION.FORWARD),
+    const pageAmount = this.readerMode === ReaderMode.Guided ? 1 : Math.max(this.canvasRenderer()!.getPageAmount(PAGING_DIRECTION.FORWARD), this.singleRenderer()!.getPageAmount(PAGING_DIRECTION.FORWARD),
                                 this.doubleRenderer()!.getPageAmount(PAGING_DIRECTION.FORWARD),
                                 this.doubleReverseRenderer()!.getPageAmount(PAGING_DIRECTION.FORWARD),
                                 this.doubleNoCoverRenderer()!.getPageAmount(PAGING_DIRECTION.FORWARD)
                               );
     // If we are on last page with split mode, we need to be able to progress, hence why we check if we could move backwards or not
     const isSplitRendering = [PageSplitOption.SplitRightToLeft, PageSplitOption.SplitRightToLeft].includes(parseInt(this.generalSettingsForm.get('pageSplitOption')?.value, 10));
-    const notInSplit = this.canvasRenderer()!.getPageAmount(PAGING_DIRECTION.BACKWARDS) === 0;
-    const isASpread = this.mangaReaderService.isWidePage(this.pageNum);
+    const notInSplit = this.readerMode === ReaderMode.Guided || this.canvasRenderer()!.getPageAmount(PAGING_DIRECTION.BACKWARDS) === 0;
+    const isASpread = this.readerMode !== ReaderMode.Guided && this.mangaReaderService.isWidePage(this.pageNum);
 
 
     if ((this.pageNum + pageAmount >= this.maxPages && (!isASpread || !isSplitRendering || notInSplit))) {
@@ -1447,7 +1503,7 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
       return;
     }
 
-    this.setPageNum(this.pageNum + pageAmount);
+    this.setPageNum(this.pageNum + pageAmount, 'overview');
     this.loadPage();
   }
 
@@ -1455,6 +1511,12 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
     if (event) {
       event.stopPropagation();
       event.preventDefault();
+    }
+
+    if (this.readerMode === ReaderMode.Guided && this.guidedRenderer()) {
+      if (this.guidedRenderer()!.prevPanel()) {
+        return;
+      }
     }
 
     this.resetSwipeModifiers();
@@ -1465,14 +1527,14 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
     this.pagingDirectionSubject.next(PAGING_DIRECTION.BACKWARDS);
 
 
-    const pageAmount = this.readerMode === ReaderMode.Webtoon ? 1 : Math.max(this.canvasRenderer()!.getPageAmount(PAGING_DIRECTION.BACKWARDS),
+    const pageAmount = this.readerMode === ReaderMode.Webtoon || this.readerMode === ReaderMode.Guided ? 1 : Math.max(this.canvasRenderer()!.getPageAmount(PAGING_DIRECTION.BACKWARDS),
                                 this.singleRenderer()!.getPageAmount(PAGING_DIRECTION.BACKWARDS),
                                 this.doubleRenderer()!.getPageAmount(PAGING_DIRECTION.BACKWARDS),
                                 this.doubleNoCoverRenderer()!.getPageAmount(PAGING_DIRECTION.BACKWARDS),
                                 this.doubleReverseRenderer()!.getPageAmount(PAGING_DIRECTION.BACKWARDS)
                               );
 
-    const notInSplit = this.readerMode === ReaderMode.Webtoon ? true : this.canvasRenderer()!.shouldMovePrev();
+    const notInSplit = this.readerMode === ReaderMode.Webtoon || this.readerMode === ReaderMode.Guided ? true : this.canvasRenderer()!.shouldMovePrev();
 
     if ((this.pageNum - 1 < 0 && notInSplit)) {
       // Move to next volume/chapter automatically
@@ -1480,8 +1542,62 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
       return;
     }
 
-    this.setPageNum(this.pageNum - pageAmount);
+    this.setPageNum(this.pageNum - pageAmount, 'last-panel');
     this.loadPage();
+  }
+
+  fetchGuidedMetadata() {
+    const requestId = ++this.guidedRequestId;
+    this.guidedMetadata = null;
+    this.guidedCurrentPageData = null;
+    this.guidedEnterAtLastPanel = false;
+    this.guidedRenderer()?.resetToOverview();
+    if (this.readerMode === ReaderMode.Guided && this.chapterId > 0) {
+      this.mangaReaderService.getGuidedView(this.chapterId).pipe(
+        takeUntilDestroyed(this.destroyRef)
+      ).subscribe({
+        next: (res) => {
+          if (requestId !== this.guidedRequestId || this.readerMode !== ReaderMode.Guided || res.chapterId !== this.chapterId) return;
+          if (res.pages?.length > 0) {
+            this.guidedMetadata = res;
+            this.updateGuidedPageData();
+            this.cdRef.markForCheck();
+          } else {
+            // Fall back to ordinary reading
+            this.guidedMetadata = null;
+          }
+        },
+        error: () => {
+          if (requestId !== this.guidedRequestId) return;
+          this.guidedMetadata = null;
+          this.guidedCurrentPageData = null;
+          this.cdRef.markForCheck();
+        }
+      });
+    }
+  }
+
+  updateGuidedPageData() {
+    if (this.guidedMetadata) {
+      const pageData = this.guidedMetadata.pages.find(p => p.pageIndex === this.pageNum);
+      this.guidedCurrentPageData = pageData || null;
+    } else {
+      this.guidedCurrentPageData = null;
+    }
+  }
+
+  private publishActiveImage(img: HTMLImageElement, requestedChapterId: number, requestedPageNum: number) {
+    const publish = () => {
+      if (this.chapterId === requestedChapterId && this.pageNum === requestedPageNum) {
+        this.currentImage.next(img);
+        this.cdRef.markForCheck();
+      }
+    };
+    if (img.complete) {
+      publish();
+    } else {
+      img.addEventListener('load', publish, { once: true });
+    }
   }
 
   /**
@@ -1490,19 +1606,11 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
   setCanvasImage() {
     if (this.cachedImages === undefined) return;
 
-    this.canvasImage = this.getPage(this.pageNum, this.chapterId, this.layoutMode !== LayoutMode.Single);
-    if (!this.canvasImage.complete) {
-      this.canvasImage.addEventListener('load', () => {
-        this.currentImage.next(this.canvasImage);
-      }, false);
-    } else {
-      this.currentImage.next(this.canvasImage);
-    }
+    this.canvasImage = this.getPage(this.pageNum, this.chapterId,
+      this.readerMode !== ReaderMode.Guided && this.layoutMode !== LayoutMode.Single);
 
-
-    this.cdRef.markForCheck();
+    this.publishActiveImage(this.canvasImage, this.chapterId, this.pageNum);
   }
-
 
   loadNextChapter(saveMaxProgress: boolean = false) {
     if (this.nextPageDisabled || this.nextChapterDisabled || this.bookmarkMode()) {
@@ -1684,11 +1792,14 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
     this.render();
   }
 
-  setPageNum(pageNum: number) {
+  setPageNum(pageNum: number, guidedEntry: 'overview' | 'last-panel' = 'overview') {
     const clampedPageNum = Math.max(Math.min(pageNum, this.maxPages - 1), 0);
     const isSamePage = clampedPageNum === this.pageNum;
 
     this.pageNum = clampedPageNum;
+    this.guidedEnterAtLastPanel = guidedEntry === 'last-panel';
+    if (guidedEntry === 'overview') this.guidedRenderer()?.resetToOverview();
+    this.updateGuidedPageData();
     this.pageNumSubject.next({pageNum: this.pageNum, maxPages: this.maxPages});
     this.cdRef.markForCheck();
 
@@ -1811,7 +1922,7 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   togglePageOffset() {
-    if (this.layoutMode === LayoutMode.Single || this.readerMode === ReaderMode.Webtoon) {
+    if (this.layoutMode === LayoutMode.Single || this.readerMode === ReaderMode.Webtoon || this.readerMode === ReaderMode.Guided) {
       return;
     }
 
@@ -1830,6 +1941,9 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
         this.readerModeSubject.next(ReaderMode.Webtoon);
         break;
       case ReaderMode.Webtoon:
+        this.readerModeSubject.next(ReaderMode.Guided);
+        break;
+      case ReaderMode.Guided:
         this.readerModeSubject.next(ReaderMode.LeftRight);
         break;
     }
@@ -1837,7 +1951,7 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
     // We must set this here because loadPage from render doesn't call if we aren't page splitting
     if (this.readerMode !== ReaderMode.Webtoon) {
       this.canvasImage = this.getPage(this.pageNum);
-      this.currentImage.next(this.canvasImage);
+      this.publishActiveImage(this.canvasImage, this.chapterId, this.pageNum);
       this.pageNumSubject.next({pageNum: this.pageNum, maxPages: this.maxPages});
       //this.isLoading = true;
       this.cdRef.detectChanges(); // Must use detectChanges to ensure ViewChildren get updated again
@@ -1850,7 +1964,7 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
 
   // This is menu only code
   updateForm() {
-    if ( this.readerMode === ReaderMode.Webtoon) {
+    if (this.readerMode === ReaderMode.Webtoon || this.readerMode === ReaderMode.Guided) {
       this.generalSettingsForm.get('pageSplitOption')?.disable()
       this.generalSettingsForm.get('fittingOption')?.disable()
       this.generalSettingsForm.get('layoutMode')?.disable();

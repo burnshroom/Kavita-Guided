@@ -18,7 +18,7 @@ namespace Kavita.Database.Migrations
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
-            modelBuilder.HasAnnotation("ProductVersion", "10.0.9");
+            modelBuilder.HasAnnotation("ProductVersion", "10.0.10");
 
             modelBuilder.Entity("AppUserCollectionSeries", b =>
                 {
@@ -864,6 +864,12 @@ namespace Kavita.Database.Migrations
 
                     b.Property<int>("Format")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("GuidedViewMetadata")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("GuidedViewOverride")
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("KoreaderHash")
                         .HasColumnType("TEXT");

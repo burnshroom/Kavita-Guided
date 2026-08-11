@@ -1,0 +1,146 @@
+<ng-container *transloco="let t; read: 'guided-editor'">
+<div class="modal-header">
+  <h4 class="modal-title">{{t('title')}}</h4>
+  <button type="button" class="btn-close" [attr.aria-label]="t('close-button')" (click)="closeModal()" [disabled]="isOperationActive"></button>
+</div>
+
+<div class="modal-body d-flex flex-column" *ngIf="draft">
+  <!-- Top Control Bar -->
+  <div class="d-flex justify-content-between align-items-center mb-2">
+    <div>
+      <select class="form-select w-auto d-inline-block me-2" (change)="onFileChange($event)" [disabled]="isOperationActive || !hasData" [attr.aria-label]="t('file-selector-label')">
+        <option *ngFor="let file of draft.files; let i = index" [value]="i" [selected]="i === currentFileIndex">
+          {{ file.displayFileName }}
+        </option>
+      </select>
+
+      <span *ngIf="currentFile" class="me-2">
+        {{t('page-indicator')}} {{ currentPageIndex + 1 }} / {{ currentFile.pages.length }}
+      </span>
+      <span class="badge bg-info">{{t('source')}} {{t('source-' + sourceName.toLowerCase())}}</span>
+      <span *ngIf="isDirty" class="badge bg-warning text-dark ms-2">{{t('unsaved-changes-badge')}}</span>
+    </div>
+
+    <div>
+      <button class="btn btn-secondary btn-sm me-1" (click)="prevPage()" [disabled]="isOperationActive || (currentFileIndex === 0 && currentPageIndex === 0)">{{t('prev-page')}}</button>
+      <button class="btn btn-secondary btn-sm me-2" (click)="nextPage()" [disabled]="isOperationActive || (currentFileIndex === draft.files.length - 1 && currentFile && currentPageIndex === currentFile.pages.length - 1)">{{t('next-page')}}</button>
+    </div>
+  </div>
+
+  <div class="d-flex flex-column flex-md-row flex-grow-1 main-content-wrapper">
+    <!-- Main Stage -->
+    <div class="stage-container flex-grow-1 bg-dark" #stageContainer>
+
+      <!-- Loading state -->
+      <div *ngIf="!imageLoaded && !imageFailed && hasData" class="d-flex justify-content-center align-items-center" style="min-width: 300px; min-height: 300px;">
+        <div class="spinner-border text-light" role="status">
+          <span class="visually-hidden">{{t('loading-image')}}</span>
+        </div>
+      </div>
+
+      <!-- Empty state -->
+      <div *ngIf="!hasData" class="d-flex justify-content-center align-items-center text-muted p-4 text-center" style="min-width: 300px; min-height: 300px;">
+        {{t('empty-state-message')}}
+      </div>
+
+      <!-- Failure state -->
+      <div *ngIf="imageFailed" class="d-flex justify-content-center align-items-center text-danger p-4" style="min-width: 300px; min-height: 300px; border: 1px dashed red;">
+        {{t('image-load-failure')}}
+      </div>
+
+      <div class="position-relative" *ngIf="hasData && !imageFailed" [style.width.px]="renderedWidth" [style.height.px]="renderedHeight" [class.d-none]="!imageLoaded">
+        <img [src]="imageUrl" class="stage-image w-100 h-100" #imageStage
+             (load)="onImageLoad($event)" (error)="onImageError()"
+             (pointerdown)="onPointerDown($event)"
+             [alt]="t('page-image-alt')" draggable="false" style="display: block;">
+
+        <!-- Panel overlays -->
+        <ng-container *ngIf="imageLoaded && currentPanels.length > 0">
+          <div class="panel-overlay" *ngFor="let panel of currentPanels; let i = index"
+               [ngClass]="{'selected': selectedPanelIndex === i}"
+               [style.left]="panel.x * 100 + '%'"
+               [style.top]="panel.y * 100 + '%'"
+               [style.width]="panel.width * 100 + '%'"
+               [style.height]="panel.height * 100 + '%'"
+               (pointerdown)="onPanelPointerDown($event, i)">
+
+               <div class="panel-label">{{ i + 1 }}</div>
+
+               <!-- Resize handles for selected -->
+               <ng-container *ngIf="selectedPanelIndex === i">
+                 <div class="resize-handle nw" (pointerdown)="onResizePointerDown($event, i, 'nw')"></div>
+                 <div class="resize-handle ne" (pointerdown)="onResizePointerDown($event, i, 'ne')"></div>
+                 <div class="resize-handle sw" (pointerdown)="onResizePointerDown($event, i, 'sw')"></div>
+                 <div class="resize-handle se" (pointerdown)="onResizePointerDown($event, i, 'se')"></div>
+               </ng-container>
+          </div>
+        </ng-container>
+
+        <!-- Current drawing overlay -->
+        <div *ngIf="isDrawing && currentDrawRect" class="panel-overlay drawing"
+             [style.left]="currentDrawRect.x * 100 + '%'"
+             [style.top]="currentDrawRect.y * 100 + '%'"
+             [style.width]="currentDrawRect.width * 100 + '%'"
+             [style.height]="currentDrawRect.height * 100 + '%'">
+        </div>
+      </div>
+    </div>
+
+    <!-- Side Panel ({{t('actions')}} & List) -->
+    <div class="side-panel d-flex flex-column border-md-start ms-md-2 p-2 mt-3 mt-md-0">
+      <div class="text-muted small mb-3">
+        {{t('drawing-instructions')}}
+      </div>
+      <div class="mb-3">
+        <h5>{{t('actions')}}</h5>
+        <button class="btn btn-primary w-100 mb-2" (click)="save()" [disabled]="!isDirty || isOperationActive || !hasData">{{t('save-overrides')}}</button>
+        <button class="btn btn-danger w-100 mb-2" (click)="revert()" [disabled]="!draft.hasAnyOverride || isOperationActive || !hasData">{{t('revert-overrides')}}</button>
+
+        <hr/>
+
+        <button class="btn btn-outline-secondary w-100 mb-2" (click)="importFile()" [disabled]="isOperationActive || !hasData">{{t('import-json')}}</button>
+        <input type="file" #fileInput accept=".json,application/json" class="d-none" (change)="onFileSelected($event)" [attr.aria-label]="t('file-selector-label')">
+
+        <button class="btn btn-outline-secondary w-100" (click)="exportFile()" [disabled]="isOperationActive || !hasData">{{t('export-json')}}</button>
+      </div>
+
+      <h5 class="mt-2">{{t('panels-heading', { count: currentPanels.length })}}</h5>
+      <div class="panel-list flex-grow-1 overflow-auto">
+        <div class="panel-list-item d-flex align-items-center justify-content-between border p-2 mb-1"
+              *ngFor="let panel of currentPanels; let i = index"
+             [ngClass]="{'bg-primary text-white': selectedPanelIndex === i}"
+             (click)="selectPanel(i)">
+
+             <span>{{t('panel-item', { num: i + 1 })}}</span>
+
+             <div class="d-flex" *ngIf="selectedPanelIndex === i">
+               <button class="btn btn-sm btn-light p-1 me-1 lh-1" (click)="movePanelUp(i); $event.stopPropagation()" [disabled]="i === 0 || isOperationActive" title="{{t('move-up-tooltip')}}">
+                 <i class="fa-solid fa-arrow-up" aria-hidden="true"></i>
+                 <span class="visually-hidden">{{t('move-up-tooltip')}}</span>
+               </button>
+               <button class="btn btn-sm btn-light p-1 me-1 lh-1" (click)="movePanelDown(i); $event.stopPropagation()" [disabled]="i === currentPanels.length - 1 || isOperationActive" title="{{t('move-down-tooltip')}}">
+                 <i class="fa-solid fa-arrow-down" aria-hidden="true"></i>
+                 <span class="visually-hidden">{{t('move-down-tooltip')}}</span>
+               </button>
+               <button class="btn btn-sm btn-danger p-1 lh-1" (click)="deletePanel(); $event.stopPropagation()" title="{{t('delete-tooltip')}}" [disabled]="isOperationActive">
+                 <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                 <span class="visually-hidden">{{t('delete-tooltip')}}</span>
+               </button>
+             </div>
+        </div>
+        <div *ngIf="currentPanels.length === 0" class="text-muted small">
+          {{t('no-panels')}}
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<div class="modal-footer d-flex justify-content-between">
+  <span class="text-info small" *ngIf="isOperationActive">{{t('operation-in-progress')}}</span>
+  <span *ngIf="!isOperationActive"></span>
+  <button type="button" class="btn btn-secondary" (click)="closeModal()" [disabled]="isOperationActive">{{t('close-button')}}</button>
+</div>
+
+</ng-container>

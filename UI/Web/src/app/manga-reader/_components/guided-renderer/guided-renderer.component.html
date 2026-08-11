@@ -1,0 +1,12 @@
+<div class="guided-container" #container>
+  @if (image$ | async; as img) {
+    <img #image
+         [src]="img.src"
+         [alt]="'Guided View Page'"
+         [class.no-transition]="suppressTransition"
+         [style.transform]="transformStyle"
+         [style.transform-origin]="'top left'"
+         (load)="onImageLoad()"
+         class="guided-image" />
+  }
+</div>
