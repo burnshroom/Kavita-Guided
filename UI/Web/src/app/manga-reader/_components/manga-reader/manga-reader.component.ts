@@ -51,6 +51,8 @@ import {LayoutMode} from '../../_models/layout-mode';
 import {FITTING_OPTION, PAGING_DIRECTION} from '../../_models/reader-enums';
 import {ReaderSetting} from '../../_models/reader-setting';
 import {MangaReaderService} from '../../_service/manga-reader.service';
+import {ModalService} from 'src/app/_services/modal.service';
+import {GuidedEditorComponent} from '../guided-editor/guided-editor.component';
 import {CanvasRendererComponent} from '../canvas-renderer/canvas-renderer.component';
 import {DoubleRendererComponent} from '../double-renderer/double-renderer.component';
 import {DoubleReverseRendererComponent} from '../double-reverse-renderer/double-reverse-renderer.component';
@@ -166,6 +168,7 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
   private readonly formBuilder = inject(FormBuilder);
   private readonly navService = inject(NavService);
   private readonly memberService = inject(MemberService);
+  private readonly modalService = inject(ModalService);
   private readonly cdRef = inject(ChangeDetectorRef);
   private readonly toastr = inject(ToastrService);
   private readonly readingProfileService = inject(ReadingProfileService);
@@ -243,6 +246,7 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
 
   isLoading = true;
   hasBookmarkRights = computed(() => this.accountService.hasBookmarkRole() || this.accountService.hasAdminRole());
+  hasAdminRole = computed(() => this.accountService.hasAdminRole());
 
 
   getPageFn!: (pageNum: number) => HTMLImageElement;
@@ -583,6 +587,43 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
       },
       KEYBIND_TARGETS.filter(k => !!k.keyBindTarget).map(k => k.keyBindTarget as KeyBindTarget),
     );
+  }
+
+  openGuidedEditor() {
+    if (!this.hasAdminRole()) return;
+
+    const previousKeybindState = this.keyBindService.disabled();
+    this.keyBindService.disabled.set(true);
+
+    try {
+      const modalRef = this.modalService.open(GuidedEditorComponent, { size: 'fullscreen', backdrop: 'static', keyboard: false });
+      modalRef.setInput('chapterId', this.chapterId);
+      modalRef.setInput('initialPage', this.pageNum);
+      const editorChapterId = this.chapterId;
+
+      modalRef.result.then((changed: boolean) => {
+        if (changed) {
+          const requestId = ++this.guidedRequestId;
+          this.mangaReaderService.getGuidedView(editorChapterId).subscribe({
+            next: (res) => {
+              if (requestId !== this.guidedRequestId || editorChapterId !== this.chapterId) return;
+              this.guidedMetadata = res;
+              this.updateGuidedPageData();
+              this.cdRef.detectChanges();
+            },
+            error: () => {
+              // Do not erase previously working Guided metadata on transient failure
+              if (requestId !== this.guidedRequestId || editorChapterId !== this.chapterId) return;
+              this.cdRef.detectChanges();
+            }
+          });
+        }
+      }).finally(() => {
+        this.keyBindService.disabled.set(previousKeybindState);
+      });
+    } catch {
+      this.keyBindService.disabled.set(previousKeybindState);
+    }
   }
 
   ngOnInit(): void {

@@ -3412,7 +3412,8 @@
         "emulate-comic-book-label": "{{manage-reading-profiles.emulate-comic-book-label}}",
         "series-progress": "Series Progress: {{percentage}}",
         "page-offset-label": "Page Offset",
-        "offset-only-double": "Page Offset can only be used with Double Layout"
+        "offset-only-double": "Page Offset can only be used with Double Layout",
+        "edit-guided-view": "Edit Guided View"
     },
 
     "metadata-filter": {
@@ -4845,6 +4846,47 @@
         "issue-num-shorthand": "#{{num}}",
         "volume-num-shorthand": "Vol {{num}}",
         "libraries": "Libraries"
+    },
+    "guided-editor": {
+        "title": "Guided View Editor",
+        "source": "Source:",
+        "source-none": "None",
+        "source-override": "Override",
+        "source-embedded": "Embedded",
+        "unsaved-changes-badge": "Unsaved Changes",
+        "prev-page": "Prev Page",
+        "next-page": "Next Page",
+        "page-indicator": "Page:",
+        "actions": "Actions",
+        "save-overrides": "Save Overrides",
+        "revert-overrides": "Revert Overrides",
+        "import-json": "Import JSON (File)",
+        "export-json": "Export JSON (File)",
+        "panels-heading": "Panels ({{count}})",
+        "panel-item": "Panel {{num}}",
+        "no-panels": "No panels on this page. Draw one to start.",
+        "close-button": "Close",
+        "move-up-tooltip": "Move earlier",
+        "move-down-tooltip": "Move later",
+        "delete-tooltip": "Delete",
+        "load-failed": "Failed to load editable data",
+        "save-success": "Guided View overrides saved successfully.",
+        "save-failed": "Failed to save overrides",
+        "revert-prompt": "This will delete all overrides for this chapter and return to embedded metadata (if available). Are you sure?",
+        "revert-success": "Overrides reverted.",
+        "revert-failed": "Failed to revert",
+        "import-confirm": "Importing will replace the selected file's persisted Guided View metadata and discard unsaved editor changes.",
+        "import-success": "Imported GuidedView.json successfully.",
+        "import-failed": "Failed to import file",
+        "export-failed": "Failed to export file",
+        "unsaved-prompt": "You have unsaved changes. Are you sure you want to discard them and close?",
+        "page-image-alt": "Page image",
+        "loading-image": "Loading image...",
+        "image-load-failure": "Failed to load page image.",
+        "drawing-instructions": "Click and drag on the image to draw a new panel.",
+        "empty-state-message": "No editable files or pages found in this chapter.",
+        "operation-in-progress": "Operation in progress...",
+        "file-selector-label": "Select file"
     }
 
 }

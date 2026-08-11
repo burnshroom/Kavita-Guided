@@ -48,6 +48,35 @@ describe('GuidedRendererComponent', () => {
     expect(transform!.translateY).toBeCloseTo(200 - 150 - 50 * transform!.scale, 8);
   });
 
+  function verifyTransform(panel: GuidedViewPanelDto, imgW: number, imgH: number, viewW: number, viewH: number, imgL = 0, imgT = 0) {
+    const transform = calculateGuidedTransform(panel, imgW, imgH, viewW, viewH, imgL, imgT);
+    expect(transform).not.toBeNull();
+
+    const panelCenterX = (panel.x + panel.width / 2) * imgW;
+    const panelCenterY = (panel.y + panel.height / 2) * imgH;
+
+    const renderedCenterX = imgL + transform!.translateX + panelCenterX * transform!.scale;
+    const renderedCenterY = imgT + transform!.translateY + panelCenterY * transform!.scale;
+
+    expect(renderedCenterX).toBeCloseTo(viewW / 2, 5);
+    expect(renderedCenterY).toBeCloseTo(viewH / 2, 5);
+  }
+
+  it('centers various panel types correctly', () => {
+    // Wide panel near the top
+    verifyTransform({x: 0.1, y: 0.05, width: 0.8, height: 0.2}, 1000, 2000, 800, 600);
+    // Full-width middle panel
+    verifyTransform({x: 0, y: 0.4, width: 1, height: 0.2}, 1000, 2000, 800, 600);
+    // Bottom-left panel
+    verifyTransform({x: 0, y: 0.8, width: 0.4, height: 0.2}, 1000, 2000, 800, 600);
+    // Bottom-right panel
+    verifyTransform({x: 0.6, y: 0.8, width: 0.4, height: 0.2}, 1000, 2000, 800, 600);
+    // Tall panel
+    verifyTransform({x: 0.3, y: 0.1, width: 0.4, height: 0.8}, 1000, 2000, 800, 600);
+    // Non-zero centered-image offsets
+    verifyTransform({x: 0.2, y: 0.3, width: 0.5, height: 0.4}, 1000, 2000, 1200, 2200, 100, 100);
+  });
+
   it('disables transforms for zero dimensions', () => {
     expect(calculateGuidedTransform(
       {x: 0, y: 0, width: 1, height: 1}, 0, 100, 500, 500,

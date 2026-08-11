@@ -10,6 +10,7 @@ import {HttpClient} from '@angular/common/http';
 import {Observable} from 'rxjs';
 import {environment} from 'src/environments/environment';
 import {GuidedViewChapterDto} from 'src/app/_models/readers/guided-view';
+import {GuidedViewEditableChapterDto, GuidedViewSaveDto} from 'src/app/_models/readers/guided-view-authoring';
 
 @Injectable({
   providedIn: 'root'
@@ -20,6 +21,28 @@ export class MangaReaderService {
 
   getGuidedView(chapterId: number): Observable<GuidedViewChapterDto> {
     return this.httpClient.get<GuidedViewChapterDto>(`${environment.apiUrl}reader/guided-view?chapterId=${chapterId}`);
+  }
+
+  getEditableGuidedView(chapterId: number): Observable<GuidedViewEditableChapterDto> {
+    return this.httpClient.get<GuidedViewEditableChapterDto>(`${environment.apiUrl}reader/guided-view/editable?chapterId=${chapterId}`);
+  }
+
+  saveGuidedViewOverride(saveDto: GuidedViewSaveDto): Observable<void> {
+    return this.httpClient.put<void>(`${environment.apiUrl}reader/guided-view/override`, saveDto);
+  }
+
+  deleteGuidedViewOverride(chapterId: number): Observable<void> {
+    return this.httpClient.delete<void>(`${environment.apiUrl}reader/guided-view/override?chapterId=${chapterId}`);
+  }
+
+  importGuidedViewOverride(mangaFileId: number, file: File): Observable<void> {
+    const formData = new FormData();
+    formData.append('file', file);
+    return this.httpClient.post<void>(`${environment.apiUrl}reader/guided-view/override/import?mangaFileId=${mangaFileId}`, formData);
+  }
+
+  exportGuidedViewOverride(mangaFileId: number): Observable<Blob> {
+    return this.httpClient.get(`${environment.apiUrl}reader/guided-view/override/export?mangaFileId=${mangaFileId}`, { responseType: 'blob' });
   }
 
 
