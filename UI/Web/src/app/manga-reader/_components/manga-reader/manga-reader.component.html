@@ -97,7 +97,8 @@
                                  [bookmark$]="showBookmarkEffect$"
                                  [pageNum$]="pageNum$"
                                  [showClickOverlay$]="showClickOverlay$"
-                                 [readingProfile]="readingProfile" />
+                                 [readingProfile]="readingProfile"
+                                 [guidedFallback]="readerMode === ReaderMode.Guided && !guidedCurrentPageData" />
           }
 
           <app-double-renderer [image$]="currentImage$"
