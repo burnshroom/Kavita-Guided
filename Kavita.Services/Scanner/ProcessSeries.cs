@@ -73,7 +73,8 @@ public class ProcessSeries(
     IFileService fileService,
     IReadingListService readingListService,
     IExternalMetadataService externalMetadataService,
-    IArchiveService archiveService)
+    IArchiveService archiveService,
+    IGuidedViewSidecarService guidedViewSidecarService)
     : IProcessSeries
 {
 
@@ -917,7 +918,11 @@ public class ProcessSeries(
             // TODO: I wonder if we can simplify this force check.
             existingFile.Format = info.Format;
 
-            if (!forceUpdate && !fileService.HasFileBeenModifiedSince(existingFile.FilePath, existingFile.LastModified) && existingFile.Pages != 0) return;
+            if (!forceUpdate && !fileService.HasFileBeenModifiedSince(existingFile.FilePath, existingFile.LastModified) && existingFile.Pages != 0)
+            {
+                await RestoreGuidedViewSidecarAsync(existingFile, cancellationToken);
+                return;
+            }
 
             existingFile.Pages = readingItemService.GetNumberOfPages(info.FullFilePath, info.Format);
             existingFile.Extension = fileInfo.Extension.ToLowerInvariant();
@@ -936,6 +941,8 @@ public class ProcessSeries(
                 existingFile.GuidedViewMetadata = null;
             }
 
+            await RestoreGuidedViewSidecarAsync(existingFile, cancellationToken);
+
             // We skip updating DB here with last modified time so that metadata refresh can do it
         }
         else
@@ -951,9 +958,21 @@ public class ProcessSeries(
             {
                 var gvResult = await archiveService.ExtractGuidedViewManifestAsync(file.FilePath, cancellationToken);
                 file.GuidedViewMetadata = gvResult.Status == GuidedViewParseStatus.Valid ? gvResult.CanonicalJson : null;
+                await RestoreGuidedViewSidecarAsync(file, cancellationToken);
             }
 
             chapter.Files.Add(file);
+        }
+    }
+
+    private async Task RestoreGuidedViewSidecarAsync(MangaFile file, CancellationToken cancellationToken)
+    {
+        if (file.Format != MangaFormat.Archive || file.GuidedViewOverride != null) return;
+
+        var sidecarResult = await guidedViewSidecarService.ReadSidecarAsync(file, cancellationToken);
+        if (sidecarResult.Status == GuidedViewParseStatus.Valid)
+        {
+            file.GuidedViewOverride = sidecarResult.CanonicalJson;
         }
     }
 

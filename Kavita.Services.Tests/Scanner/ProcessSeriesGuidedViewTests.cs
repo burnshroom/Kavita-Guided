@@ -24,12 +24,16 @@ public sealed class ProcessSeriesGuidedViewTests
 {
     private readonly IArchiveService _archiveService;
     private readonly IFileService _fileService;
+    private readonly IGuidedViewSidecarService _sidecarService;
     private readonly ProcessSeries _processSeries;
 
     public ProcessSeriesGuidedViewTests()
     {
         _archiveService = Substitute.For<IArchiveService>();
         _fileService = Substitute.For<IFileService>();
+        _sidecarService = Substitute.For<IGuidedViewSidecarService>();
+        _sidecarService.ReadSidecarAsync(Arg.Any<MangaFile>(), Arg.Any<CancellationToken>())
+            .Returns(new GuidedViewParseResult(GuidedViewParseStatus.Missing));
         _processSeries = new ProcessSeries(
             Substitute.For<IUnitOfWork>(),
             Substitute.For<ILogger<ProcessSeries>>(),
@@ -40,7 +44,8 @@ public sealed class ProcessSeriesGuidedViewTests
             _fileService,
             Substitute.For<IReadingListService>(),
             Substitute.For<IExternalMetadataService>(),
-            _archiveService
+            _archiveService,
+            _sidecarService
         );
     }
 
@@ -172,6 +177,50 @@ public sealed class ProcessSeriesGuidedViewTests
         Assert.Equal("existing", Assert.Single(chapter.Files).GuidedViewMetadata);
         await _archiveService.DidNotReceive()
             .ExtractGuidedViewManifestAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task AddOrUpdateFileForChapterAsync_UnchangedFile_RestoresValidSidecarOverride()
+    {
+        var info = CreateParserInfo(MangaFormat.Archive);
+        var file = new MangaFile
+        {
+            FilePath = info.FullFilePath,
+            Format = MangaFormat.Archive,
+            Pages = 1,
+            GuidedViewMetadata = "embedded"
+        };
+        var chapter = new Chapter { Id = 1, Range = "1", Files = [file] };
+        _fileService.HasFileBeenModifiedSince(Arg.Any<string>(), Arg.Any<DateTime>()).Returns(false);
+        _sidecarService.ReadSidecarAsync(file, Arg.Any<CancellationToken>())
+            .Returns(new GuidedViewParseResult(GuidedViewParseStatus.Valid, "portable-override"));
+
+        await InvokeAddOrUpdateFileForChapterAsync(chapter, info, false);
+
+        Assert.Equal("portable-override", file.GuidedViewOverride);
+        Assert.Equal("embedded", file.GuidedViewMetadata);
+    }
+
+    [Fact]
+    public async Task AddOrUpdateFileForChapterAsync_ExistingOverride_TakesPrecedenceOverSidecar()
+    {
+        var info = CreateParserInfo(MangaFormat.Archive);
+        var file = new MangaFile
+        {
+            FilePath = info.FullFilePath,
+            Format = MangaFormat.Archive,
+            Pages = 1,
+            GuidedViewOverride = "database-override"
+        };
+        var chapter = new Chapter { Id = 1, Range = "1", Files = [file] };
+        _fileService.HasFileBeenModifiedSince(Arg.Any<string>(), Arg.Any<DateTime>()).Returns(false);
+        _sidecarService.ReadSidecarAsync(file, Arg.Any<CancellationToken>())
+            .Returns(new GuidedViewParseResult(GuidedViewParseStatus.Valid, "stale-sidecar"));
+
+        await InvokeAddOrUpdateFileForChapterAsync(chapter, info, false);
+
+        Assert.Equal("database-override", file.GuidedViewOverride);
+        await _sidecarService.DidNotReceive().ReadSidecarAsync(file, Arg.Any<CancellationToken>());
     }
 
     [Fact]

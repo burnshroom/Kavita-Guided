@@ -613,8 +613,9 @@ export class GuidedEditorComponent implements OnInit {
       takeUntilDestroyed(this.destroyRef),
       finalize(() => this.isSaving = false)
     ).subscribe({
-      next: () => {
+      next: (result) => {
         this.toastr.success(this.translocoService.translate('guided-editor.save-success'));
+        this.showOperationWarnings(result);
         this.hasMadeChangesInSession = true;
         this.loadData(targetGlobalPage); // reload
       },
@@ -635,8 +636,9 @@ export class GuidedEditorComponent implements OnInit {
           takeUntilDestroyed(this.destroyRef),
           finalize(() => this.isReverting = false)
         ).subscribe({
-          next: () => {
+          next: (operation) => {
             this.toastr.success(this.translocoService.translate('guided-editor.revert-success'));
+            this.showOperationWarnings(operation);
             this.hasMadeChangesInSession = true;
             this.loadData(targetGlobalPage);
           },
@@ -681,8 +683,9 @@ export class GuidedEditorComponent implements OnInit {
         takeUntilDestroyed(this.destroyRef),
         finalize(() => this.isImporting = false)
       ).subscribe({
-        next: () => {
+        next: (result) => {
           this.toastr.success(this.translocoService.translate('guided-editor.import-success'));
+          this.showOperationWarnings(result);
           this.hasMadeChangesInSession = true;
           this.loadData(targetGlobalPage);
         },
@@ -702,7 +705,7 @@ export class GuidedEditorComponent implements OnInit {
       finalize(() => this.isExporting = false)
     ).subscribe({
       next: (blob) => {
-        this.saver(blob, 'GuidedView.json');
+        this.saver(blob, `${this.currentFile!.displayFileName}.guidedview.json`);
       },
       error: (err) => {
         this.showError(this.translocoService.translate('guided-editor.export-failed'), err);
@@ -722,6 +725,10 @@ export class GuidedEditorComponent implements OnInit {
       }
     }
     this.toastr.error(msg);
+  }
+
+  private showOperationWarnings(result: {warnings: string[]} | null) {
+    result?.warnings.forEach(warning => this.toastr.warning(warning));
   }
 
   closeModal() {
