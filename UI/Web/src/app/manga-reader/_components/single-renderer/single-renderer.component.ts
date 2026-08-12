@@ -107,6 +107,13 @@ export class SingleRendererComponent implements OnInit, ImageRenderer {
       takeUntilDestroyed(this.destroyRef)
     );
 
+    this.image$.pipe(
+      filter((img): img is HTMLImageElement => this.guidedFallback && img !== null),
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe(img => {
+      this.renderPage([img]);
+    });
+
 
     this.pageNum$.pipe(
       takeUntilDestroyed(this.destroyRef),

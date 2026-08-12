@@ -1091,7 +1091,15 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
     return true;
   }
 
-
+  private clearGuidedStateForChapterTransition(): void {
+    if (this.readerMode === ReaderMode.Guided) {
+      this.currentImage.next(null);
+    }
+    this.guidedRequestId++;
+    this.guidedMetadata = null;
+    this.guidedCurrentPageData = null;
+    this.guidedEnterAtLastPanel = false;
+  }
 
   init(firstLoad: boolean, direction: 'Next' | 'Prev' | 'None' = 'None') {
     this.nextChapterId = CHAPTER_ID_NOT_FETCHED;
@@ -1102,6 +1110,9 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
     this.pageNum = 0;
     this.pagingDirectionSubject.next(PAGING_DIRECTION.FORWARD);
     this.inSetup = true;
+
+    this.clearGuidedStateForChapterTransition();
+
     this.canvasImage.src = '';
     this.cdRef.markForCheck();
 
