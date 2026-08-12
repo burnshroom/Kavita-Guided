@@ -106,6 +106,335 @@ export class GuidedEditorComponent implements OnInit {
 
   hasMadeChangesInSession = false; // To return true if anything was saved/reverted/imported
 
+  // ---------------------------------------------------------------------------
+  // Spoiler-safe mode (experimental) -- never persisted anywhere
+  // ---------------------------------------------------------------------------
+
+  /** Whether spoiler-safe mode is currently active. Always false on open. */
+  spoilerSafe = false;
+
+  /**
+   * Proxy generation lifecycle state.
+   *   idle          – mode is off, no proxy work required
+   *   loading       – source image is being decoded
+   *   generating    – canvas pipeline is running
+   *   ready         – proxy canvas is rendered and shown
+   *   failed        – generation failed; clear page is hidden, error shown
+   */
+  spoilerState: 'idle' | 'loading' | 'generating' | 'ready' | 'failed' = 'idle';
+
+  /** Incremented each time a new page or proxy generation cycle begins. Stale callbacks check this before writing to the view. */
+  private proxyGenId = 0;
+
+  /** requestAnimationFrame ID for the currently queued canvas pipeline tick, or null if none is pending. */
+  private proxyRafId: number | null = null;
+
+  /** Current data URL for the proxy image (displayed in the proxy <img> slot). Null when mode is off or proxy is not ready. */
+  proxyDataUrl: string | null = null;
+
+  /** Whether the user is actively holding the reveal control (pointer or keyboard). */
+  revealActive = false;
+
+  /** The keyboard key currently held for reveal (space / enter). */
+  private revealKey: string | null = null;
+
+  /** Release the current proxy data URL and cancel any queued generation frame. */
+  private clearProxy(): void {
+    this.proxyDataUrl = null;
+  }
+
+  /** Toggle spoiler-safe mode on or off. Never stores any state outside this component. */
+  toggleSpoilerSafe(): void {
+    this.spoilerSafe = !this.spoilerSafe;
+    this.revealActive = false;
+    this.revealKey = null;
+    if (this.spoilerSafe) {
+      this.generateProxy();
+    } else {
+      // Cancel any queued rAF before invalidating the generation ID.
+      if (this.proxyRafId !== null) {
+        cancelAnimationFrame(this.proxyRafId);
+        this.proxyRafId = null;
+      }
+      this.proxyGenId++;
+      this.clearProxy();
+      this.spoilerState = 'idle';
+    }
+  }
+
+  /**
+   * Generate the spoiler-safe proxy for the current page.
+   *
+   * Pipeline (actual implementation):
+   *   1. Decode the source URL into a temporary off-screen HTMLImageElement.
+   *      The element is never shown in the DOM.
+   *   2. Downsample to a medium intermediate canvas
+   *      (max PROXY_MAX_SIZE px on the longest side; default 512 px).
+   *      This retains broad structural information — panel borders, gutters,
+   *      approximate composition — while discarding fine text and facial detail.
+   *   3. Convert to grayscale and apply moderate contrast amplification via
+   *      direct ImageData pixel manipulation. Contrast boost widens the
+   *      apparent width of dark gutters.
+   *   4. Mosaic pixelation: reduce to PIXEL_BLOCK-sized cells then scale
+   *      back with imageSmoothingEnabled = false. At PIXEL_BLOCK = 8 and
+   *      PROXY_MAX_SIZE = 512, each mosaic cell is 8 intermediate pixels,
+   *      which renders as roughly 10-15 screen pixels at typical editor
+   *      zoom — sufficient to obscure text while keeping gutter bands visible.
+   *   5. Export the result as a PNG data URL.
+   *
+   * A 1 px CSS blur filter is applied on the proxy <img> element itself
+   * (see spoiler-proxy-img in the SCSS). This softens hard block edges
+   * in the rendered result without affecting the canvas pipeline and
+   * has negligible impact on the broad gutter bands.
+   *
+   * A monotonically increasing proxyGenId and a stored rAF ID guard
+   * against stale results from superseded pages or cancelled frames.
+   *
+   * CORS note: `crossOrigin = 'anonymous'` is set so that toDataURL()
+   * can read canvas pixels without a SecurityError. This requires the
+   * Kavita image endpoint to respond with Access-Control-Allow-Origin.
+   * If the response lacks that header, src.onerror will fire (or the
+   * canvas will be tainted and toDataURL will throw), and spoilerState
+   * will transition to 'failed'. Browser testing must confirm this
+   * assumption.
+   */
+  private generateProxy(): void {
+    const url = this.imageUrl;
+    if (!url) {
+      this.spoilerState = 'failed';
+      return;
+    }
+
+    // Cancel any queued rAF from a previous generation cycle.
+    if (this.proxyRafId !== null) {
+      cancelAnimationFrame(this.proxyRafId);
+      this.proxyRafId = null;
+    }
+
+    this.proxyGenId++;
+    const myGenId = this.proxyGenId;
+    this.clearProxy();
+    this.spoilerState = 'loading';
+    this.revealActive = false;
+    this.revealKey = null;
+    this.cdRef.detectChanges();
+
+    const src = new Image();
+    // crossOrigin must be set before assigning src so that the browser
+    // sends an anonymous CORS preflight. Required for toDataURL() access.
+    src.crossOrigin = 'anonymous';
+
+    src.onload = () => {
+      if (this.proxyGenId !== myGenId) {
+        // Navigation invalidated this decode. Release handlers.
+        src.onload = null;
+        src.onerror = null;
+        return;
+      }
+      this.spoilerState = 'generating';
+      this.cdRef.detectChanges();
+
+      // Queue the canvas work after the 'generating' state is painted.
+      this.proxyRafId = requestAnimationFrame(() => {
+        this.proxyRafId = null;
+        if (this.proxyGenId !== myGenId) return; // Invalidated before rAF fired
+        try {
+          const dataUrl = this.runProxyPipeline(src);
+          if (this.proxyGenId !== myGenId) return; // Raced with another navigation
+          this.proxyDataUrl = dataUrl;
+          this.spoilerState = 'ready';
+        } catch {
+          if (this.proxyGenId !== myGenId) return;
+          this.spoilerState = 'failed';
+        }
+        src.onload = null;
+        src.onerror = null;
+        this.cdRef.detectChanges();
+      });
+    };
+
+    src.onerror = () => {
+      if (this.proxyGenId !== myGenId) return;
+      src.onload = null;
+      src.onerror = null;
+      this.spoilerState = 'failed';
+      this.cdRef.detectChanges();
+    };
+
+    // Assign src last to start the browser decode.
+    src.src = url;
+  }
+
+  /**
+   * Execute the full degradation pipeline synchronously on the main thread.
+   *
+   * Tuning constants — adjust after browser testing:
+   *
+   *   PROXY_MAX_SIZE  Maximum pixels on the longest side of the intermediate
+   *                   canvas. Larger values preserve more structural detail
+   *                   (gutters, panel borders) at the cost of a larger data URL.
+   *                   512 is a good balance for typical comic pages.
+   *
+   *   PIXEL_BLOCK     Mosaic cell size in intermediate pixels. Each cell
+   *                   becomes a solid-colour block. Smaller values preserve
+   *                   more detail; larger values improve concealment.
+   *                   At 512 px intermediate and 8 px block the mosaic grid
+   *                   is 64 × (height/8) cells, rendering at roughly 10–15
+   *                   screen pixels per block at typical editor zoom.
+   *
+   *   CONTRAST        Contrast multiplier applied after grayscale conversion
+   *                   (centred at 128). Values > 1 widen dark gutter bands
+   *                   and push bright panel backgrounds toward white.
+   *                   1.4 is moderate; increase toward 2.0 for bolder gutters.
+   *
+   * All canvases are local variables; no persistent canvas reference is
+   * retained after this method returns.
+   */
+  private runProxyPipeline(src: HTMLImageElement): string {
+    // ── Tuning constants ─────────────────────────────────────────────────────
+    const PROXY_MAX_SIZE = 512; // px — longest side of intermediate canvas
+    const PIXEL_BLOCK    = 8;   // px — mosaic cell size in intermediate space
+    const CONTRAST       = 1.4; // contrast multiplier (centred at 128)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    const aspect = src.naturalWidth / src.naturalHeight;
+    let iW: number, iH: number;
+    if (aspect >= 1) {
+      iW = PROXY_MAX_SIZE;
+      iH = Math.max(1, Math.round(PROXY_MAX_SIZE / aspect));
+    } else {
+      iH = PROXY_MAX_SIZE;
+      iW = Math.max(1, Math.round(PROXY_MAX_SIZE * aspect));
+    }
+
+    // Step 1: Downsample source to the intermediate canvas using bilinear
+    // smoothing. 'high' quality here retains broad structural information
+    // (gutters, panel borders) while discarding fine pixel detail.
+    const step1 = document.createElement('canvas');
+    step1.width = iW;
+    step1.height = iH;
+    const ctx1 = step1.getContext('2d')!;
+    ctx1.imageSmoothingEnabled = true;
+    ctx1.imageSmoothingQuality = 'high';
+    ctx1.drawImage(src, 0, 0, iW, iH);
+
+    // Step 2: Grayscale + moderate contrast via ImageData pixel manipulation.
+    // Grayscale removes colour cues that help identify faces and story action.
+    // Contrast amplification widens the apparent width of dark gutter lines
+    // so they remain clearly visible after pixelation.
+    const imgData = ctx1.getImageData(0, 0, iW, iH);
+    const d = imgData.data;
+    const INTERCEPT = 128 * (1 - CONTRAST);
+    for (let i = 0; i < d.length; i += 4) {
+      // BT.601 luminance weights
+      const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      const contrasted = Math.min(255, Math.max(0, gray * CONTRAST + INTERCEPT));
+      d[i] = d[i + 1] = d[i + 2] = contrasted;
+      // alpha channel unchanged
+    }
+    ctx1.putImageData(imgData, 0, 0);
+
+    // Step 3: Mosaic pixelation — reduce to PIXEL_BLOCK-sized cells then
+    // scale back up with imageSmoothingEnabled = false to produce hard
+    // rectangular blocks. This destroys readable text (character-level
+    // features are sub-block in size) while keeping broad structural
+    // bands (gutters span many blocks) intact.
+    const mW = Math.max(1, Math.round(iW / PIXEL_BLOCK));
+    const mH = Math.max(1, Math.round(iH / PIXEL_BLOCK));
+
+    const step2 = document.createElement('canvas');
+    step2.width = mW;
+    step2.height = mH;
+    const ctx2 = step2.getContext('2d')!;
+    ctx2.imageSmoothingEnabled = true; // Smooth average for each block cell
+    ctx2.drawImage(step1, 0, 0, mW, mH);
+
+    // Output canvas matches the intermediate size so the proxy <img> can
+    // fill the stage container using the same CSS as the source image.
+    const step3 = document.createElement('canvas');
+    step3.width = iW;
+    step3.height = iH;
+    const ctx3 = step3.getContext('2d')!;
+    ctx3.imageSmoothingEnabled = false; // Hard block upscale — no blending
+    ctx3.drawImage(step2, 0, 0, iW, iH);
+
+    return step3.toDataURL('image/png');
+  }
+
+  /** Retry proxy generation after a failure. */
+  retryProxy(): void {
+    if (this.spoilerSafe) {
+      this.generateProxy();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Reveal hold control
+  // ---------------------------------------------------------------------------
+
+  onRevealPointerDown(event: PointerEvent): void {
+    event.preventDefault();
+    this.revealActive = true;
+  }
+
+  onRevealPointerUp(): void {
+    this.revealActive = false;
+  }
+
+  onRevealPointerLeave(): void {
+    this.revealActive = false;
+  }
+
+  onRevealPointerCancel(): void {
+    this.revealActive = false;
+  }
+
+  @HostListener('window:keydown', ['$event'])
+  onRevealKeyDown(event: KeyboardEvent): void {
+    if (!this.spoilerSafe || this.spoilerState !== 'ready') return;
+    if ((event.key === ' ' || event.key === 'Enter') && this.revealKey === null) {
+      // Only activate if the focus is on the reveal button or the stage
+      const target = event.target as HTMLElement;
+      if (target.dataset['revealBtn'] === 'true' || target.dataset['revealStage'] === 'true') {
+        event.preventDefault();
+        this.revealKey = event.key;
+        this.revealActive = true;
+      }
+    }
+  }
+
+  @HostListener('window:keyup', ['$event'])
+  onRevealKeyUp(event: KeyboardEvent): void {
+    if (this.revealKey !== null && event.key === this.revealKey) {
+      this.revealKey = null;
+      this.revealActive = false;
+    }
+  }
+
+  @HostListener('window:blur')
+  onWindowBlur(): void {
+    // Always clear reveal on window blur to prevent stale hold state
+    this.revealActive = false;
+    this.revealKey = null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Spoiler-safe page lifecycle hooks
+  // ---------------------------------------------------------------------------
+
+  /** Called by every navigation method that changes the current page/file. */
+  private onPageChanged(): void {
+    // Cancel any queued rAF before invalidating the generation ID.
+    if (this.proxyRafId !== null) {
+      cancelAnimationFrame(this.proxyRafId);
+      this.proxyRafId = null;
+    }
+    this.selectedPanelIndex = null;
+    this.resetSizingState();
+    if (this.spoilerSafe) {
+      this.generateProxy(); // generateProxy increments proxyGenId, clears reveal
+    }
+  }
   imageLoaded = false;
   imageFailed = false;
 
@@ -147,6 +476,13 @@ export class GuidedEditorComponent implements OnInit {
       if (this.resizeObserver) {
         this.resizeObserver.disconnect();
       }
+      // Cancel any queued rAF, then invalidate and release proxy resources.
+      if (this.proxyRafId !== null) {
+        cancelAnimationFrame(this.proxyRafId);
+        this.proxyRafId = null;
+      }
+      this.proxyGenId++;
+      this.clearProxy();
     });
     this.loadData(this.initialPage());
   }
@@ -169,6 +505,10 @@ export class GuidedEditorComponent implements OnInit {
         this.currentPageIndex = 0;
         this.selectedPanelIndex = null;
         this.resetSizingState();
+        // Reset spoiler proxy for new chapter data
+        if (this.spoilerSafe) {
+          this.generateProxy();
+        }
 
         if (preferredGlobalPage !== undefined) {
           this.navigateToGlobalPage(preferredGlobalPage);
@@ -249,8 +589,7 @@ export class GuidedEditorComponent implements OnInit {
           this.cancelInteraction();
           this.currentFileIndex = f;
           this.currentPageIndex = p;
-          this.selectedPanelIndex = null;
-          this.resetSizingState();
+          this.onPageChanged();
           return;
         }
       }
@@ -263,14 +602,12 @@ export class GuidedEditorComponent implements OnInit {
 
     if (this.currentPageIndex > 0) {
       this.currentPageIndex--;
-      this.selectedPanelIndex = null;
-      this.resetSizingState();
+      this.onPageChanged();
     } else if (this.currentFileIndex > 0) {
       this.currentFileIndex--;
       const file = this.draft!.files[this.currentFileIndex];
       this.currentPageIndex = file.pages.length - 1;
-      this.selectedPanelIndex = null;
-      this.resetSizingState();
+      this.onPageChanged();
     }
   }
 
@@ -281,13 +618,11 @@ export class GuidedEditorComponent implements OnInit {
     if (!this.currentFile) return;
     if (this.currentPageIndex < this.currentFile.pages.length - 1) {
       this.currentPageIndex++;
-      this.selectedPanelIndex = null;
-      this.resetSizingState();
+      this.onPageChanged();
     } else if (this.currentFileIndex < this.draft!.files.length - 1) {
       this.currentFileIndex++;
       this.currentPageIndex = 0;
-      this.selectedPanelIndex = null;
-      this.resetSizingState();
+      this.onPageChanged();
     }
   }
 
@@ -297,8 +632,7 @@ export class GuidedEditorComponent implements OnInit {
     const select = event.target as HTMLSelectElement;
     this.currentFileIndex = parseInt(select.value, 10);
     this.currentPageIndex = 0;
-    this.selectedPanelIndex = null;
-    this.resetSizingState();
+    this.onPageChanged();
   }
 
   // Pointer tracking
@@ -381,7 +715,11 @@ export class GuidedEditorComponent implements OnInit {
     if (!coords) return;
 
     event.preventDefault();
-    this.captureElement = this.imageStage.nativeElement;
+    // Capture on the element that actually received the pointer (source img or
+    // proxy img). Coordinates are always computed from imageStage.getBoundingClientRect()
+    // so the coordinate origin is the canonical source-image box regardless of
+    // which surface is hit-tested.
+    this.captureElement = event.currentTarget as HTMLElement;
     this.activePointerId = event.pointerId;
     this.captureElement.setPointerCapture(this.activePointerId);
 

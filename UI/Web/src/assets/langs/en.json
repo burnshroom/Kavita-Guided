@@ -4886,7 +4886,15 @@
         "drawing-instructions": "Click and drag on the image to draw a new panel.",
         "empty-state-message": "No editable files or pages found in this chapter.",
         "operation-in-progress": "Operation in progress...",
-        "file-selector-label": "Select file"
+        "file-selector-label": "Select file",
+        "spoiler-toggle": "Spoiler-Safe",
+        "spoiler-experimental-badge": "experimental",
+        "spoiler-tooltip": "Obscures page details while preserving panel boundaries for authoring.",
+        "spoiler-reveal": "Hold to Reveal",
+        "spoiler-reveal-hint": "Hold the button (or Space/Enter when focused) to temporarily view the page.",
+        "spoiler-generating": "Generating layout preview…",
+        "spoiler-failed": "Layout preview generation failed.",
+        "spoiler-retry": "Retry"
     }
 
 }

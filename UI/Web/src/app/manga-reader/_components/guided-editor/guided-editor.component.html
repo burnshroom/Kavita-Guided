@@ -31,8 +31,24 @@
     <!-- Main Stage -->
     <div class="stage-container flex-grow-1 bg-dark" #stageContainer>
 
-      <!-- Loading state -->
-      <div *ngIf="!imageLoaded && !imageFailed && hasData" class="d-flex justify-content-center align-items-center" style="min-width: 300px; min-height: 300px;">
+      <!-- *** SPOILER-SAFE: loading/generating overlay (hides source image) *** -->
+      <div *ngIf="spoilerSafe && (spoilerState === 'loading' || spoilerState === 'generating')"
+           class="spoiler-overlay d-flex flex-column justify-content-center align-items-center text-light"
+           role="status" [attr.aria-label]="t('spoiler-generating')">
+        <div class="spinner-border text-light mb-2" aria-hidden="true"></div>
+        <span class="small">{{t('spoiler-generating')}}</span>
+      </div>
+
+      <!-- *** SPOILER-SAFE: error overlay (clear page remains hidden) *** -->
+      <div *ngIf="spoilerSafe && spoilerState === 'failed'"
+           class="spoiler-overlay d-flex flex-column justify-content-center align-items-center text-center p-3">
+        <span class="text-danger mb-2" aria-live="assertive">{{t('spoiler-failed')}}</span>
+        <button class="btn btn-sm btn-outline-warning me-2" (click)="retryProxy()">{{t('spoiler-retry')}}</button>
+        <button class="btn btn-sm btn-outline-secondary mt-2" (click)="toggleSpoilerSafe()">{{t('spoiler-toggle')}}</button>
+      </div>
+
+      <!-- Loading state (normal image load; not shown when spoiler-safe is active) -->
+      <div *ngIf="!spoilerSafe && !imageLoaded && !imageFailed && hasData" class="d-flex justify-content-center align-items-center" style="min-width: 300px; min-height: 300px;">
         <div class="spinner-border text-light" role="status">
           <span class="visually-hidden">{{t('loading-image')}}</span>
         </div>
@@ -43,16 +59,44 @@
         {{t('empty-state-message')}}
       </div>
 
-      <!-- Failure state -->
-      <div *ngIf="imageFailed" class="d-flex justify-content-center align-items-center text-danger p-4" style="min-width: 300px; min-height: 300px; border: 1px dashed red;">
+      <!-- Failure state (normal image load) -->
+      <div *ngIf="!spoilerSafe && imageFailed" class="d-flex justify-content-center align-items-center text-danger p-4" style="min-width: 300px; min-height: 300px; border: 1px dashed red;">
         {{t('image-load-failure')}}
       </div>
 
       <div class="position-relative" *ngIf="hasData && !imageFailed" [style.width.px]="renderedWidth" [style.height.px]="renderedHeight" [class.d-none]="!imageLoaded">
+
+        <!--
+          Source image: always loaded (to get naturalWidth/Height) but only VISIBLE
+          when spoiler-safe is off OR when reveal is actively held.
+          When spoiler-safe is on, the img tag is hidden via CSS visibility so the
+          DOM load event still fires (giving us dimensions) without exposing the page.
+        -->
         <img [src]="imageUrl" class="stage-image w-100 h-100" #imageStage
              (load)="onImageLoad($event)" (error)="onImageError()"
              (pointerdown)="onPointerDown($event)"
-             [alt]="t('page-image-alt')" draggable="false" style="display: block;">
+             [attr.aria-label]="t('page-image-alt')" draggable="false"
+             [class.spoiler-source-hidden]="spoilerSafe && !revealActive"
+             [attr.data-reveal-stage]="spoilerSafe ? 'true' : null"
+             style="display: block;">
+
+        <!-- *** SPOILER-SAFE: proxy canvas image overlay *** -->
+        <!--
+          Drawing handler is also attached here so that pointer events landing
+          on the proxy (not the visibility-hidden source) still invoke the
+          same onPointerDown() method. Coordinates are computed inside
+          onPointerDown() from imageStage.getBoundingClientRect(), which is
+          the canonical source-image box — so the coordinate origin is
+          identical regardless of which surface receives the event.
+          Panel overlays (z-index 10+) and resize handles (z-index 30) are
+          rendered above the proxy (z-index 1) and keep their own handlers.
+        -->
+        <img *ngIf="spoilerSafe && spoilerState === 'ready' && !revealActive && proxyDataUrl"
+             [src]="proxyDataUrl"
+             class="spoiler-proxy-img"
+             aria-hidden="true"
+             draggable="false"
+             (pointerdown)="onPointerDown($event)">
 
         <!-- Panel overlays -->
         <ng-container *ngIf="imageLoaded && currentPanels.length > 0">
@@ -86,11 +130,46 @@
       </div>
     </div>
 
-    <!-- Side Panel ({{t('actions')}} & List) -->
+    <!-- Side Panel (Actions & List) -->
     <div class="side-panel d-flex flex-column border-md-start ms-md-2 p-2 mt-3 mt-md-0">
       <div class="text-muted small mb-3">
         {{t('drawing-instructions')}}
       </div>
+
+      <!-- *** SPOILER-SAFE TOGGLE *** -->
+      <div class="mb-3 p-2 border rounded spoiler-toggle-section">
+        <div class="form-check form-switch mb-1">
+          <input class="form-check-input" type="checkbox" role="switch"
+                 id="spoilerSafeToggle"
+                 [checked]="spoilerSafe"
+                 (change)="toggleSpoilerSafe()"
+                 [disabled]="isOperationActive || !hasData">
+          <label class="form-check-label fw-semibold" for="spoilerSafeToggle"
+                 [attr.aria-label]="t('spoiler-toggle') + ' — ' + t('spoiler-tooltip')">
+            {{t('spoiler-toggle')}}
+            <span class="badge bg-secondary ms-1" style="font-size: 0.65em;">{{t('spoiler-experimental-badge')}}</span>
+          </label>
+        </div>
+        <div class="text-muted" style="font-size: 0.75em;">{{t('spoiler-tooltip')}}</div>
+
+        <!-- Reveal hold control (only shown when proxy is ready) -->
+        <div *ngIf="spoilerSafe && spoilerState === 'ready'" class="mt-2">
+          <button class="btn btn-sm btn-outline-secondary w-100 user-select-none"
+                  [attr.aria-label]="t('spoiler-reveal')"
+                  [attr.aria-pressed]="revealActive"
+                  [attr.data-reveal-btn]="'true'"
+                  (pointerdown)="onRevealPointerDown($event)"
+                  (pointerup)="onRevealPointerUp()"
+                  (pointerleave)="onRevealPointerLeave()"
+                  (pointercancel)="onRevealPointerCancel()"
+                  title="{{t('spoiler-reveal')}}">
+            {{t('spoiler-reveal')}}
+          </button>
+          <div class="text-muted mt-1" style="font-size: 0.7em;">{{t('spoiler-reveal-hint')}}</div>
+        </div>
+      </div>
+      <!-- END SPOILER-SAFE TOGGLE -->
+
       <div class="mb-3">
         <h5>{{t('actions')}}</h5>
         <button class="btn btn-primary w-100 mb-2" (click)="save()" [disabled]="!isDirty || isOperationActive || !hasData">{{t('save-overrides')}}</button>
