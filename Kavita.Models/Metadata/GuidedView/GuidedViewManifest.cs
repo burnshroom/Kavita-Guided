@@ -6,6 +6,18 @@ namespace Kavita.Models.Metadata.GuidedView;
 public sealed record GuidedViewManifestDto(
     [property: JsonPropertyName("version")] string Version,
     [property: JsonPropertyName("pages")] List<GuidedViewPageDto> Pages
+)
+{
+    [JsonPropertyName("identity")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public GuidedViewManifestIdentityDto? Identity { get; init; }
+}
+
+public sealed record GuidedViewManifestIdentityDto(
+    [property: JsonPropertyName("fileName")] string FileName,
+    [property: JsonPropertyName("fileSize")] long FileSize,
+    [property: JsonPropertyName("koreaderHash")] string? KoreaderHash,
+    [property: JsonPropertyName("pageCount")] int PageCount
 );
 
 public sealed record GuidedViewPageDto(

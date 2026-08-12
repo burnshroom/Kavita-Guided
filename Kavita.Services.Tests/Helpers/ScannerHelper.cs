@@ -1,4 +1,4 @@
-﻿using System.IO.Abstractions;
+using System.IO.Abstractions;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
@@ -17,6 +17,7 @@ using Kavita.Models.Builders;
 using Kavita.Models.Entities;
 using Kavita.Models.Entities.Enums;
 using Kavita.Models.Metadata;
+using Kavita.Models.Metadata.GuidedView;
 using Kavita.Services.Reading;
 using Kavita.Services.Scanner;
 using Microsoft.Extensions.DependencyInjection;
@@ -76,11 +77,16 @@ public class ScannerHelper
 
 
 
+        var guidedSidecarService = Substitute.For<IGuidedViewSidecarService>();
+        guidedSidecarService.ReadSidecarAsync(Arg.Any<MangaFile>(), Arg.Any<CancellationToken>())
+            .Returns(new GuidedViewParseResult(GuidedViewParseStatus.Missing));
+
         var processSeries = new ProcessSeries(_unitOfWork, Substitute.For<ILogger<ProcessSeries>>(),
             Substitute.For<IEventHub>(),
             ds, Substitute.For<ICacheHelper>(), readingItemService, new FileService(fs),
             Substitute.For<IReadingListService>(),
-            Substitute.For<IExternalMetadataService>(), archiveService);
+            Substitute.For<IExternalMetadataService>(), archiveService,
+            guidedSidecarService);
 
         var serviceProvider = Substitute.For<IServiceProvider>();
         serviceProvider.GetService(typeof(IUnitOfWork)).Returns(_unitOfWork);

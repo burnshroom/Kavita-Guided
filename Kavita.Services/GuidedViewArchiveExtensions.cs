@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Kavita.Common.Extensions;
+using Kavita.Models.Entities;
 using Kavita.Models.Metadata.GuidedView;
 using Kavita.Services.Scanner;
 
@@ -16,6 +17,25 @@ public static class GuidedViewArchiveExtensions
     private const int MaxPages = 5_000;
     private const int MaxPanelsPerPage = 200;
     private const int MaxPanels = 20_000;
+
+    public static string? ValidateManifestIdentity(MangaFile file, GuidedViewManifestIdentityDto? identity)
+    {
+        if (identity == null) return null;
+
+        if (identity.PageCount != file.Pages)
+        {
+            return $"Manifest page count ({identity.PageCount}) does not match the archive page count ({file.Pages}).";
+        }
+
+        if (!string.IsNullOrWhiteSpace(identity.KoreaderHash) &&
+            !string.IsNullOrWhiteSpace(file.KoreaderHash) &&
+            !identity.KoreaderHash.Equals(file.KoreaderHash, StringComparison.OrdinalIgnoreCase))
+        {
+            return "Manifest archive fingerprint does not match this file.";
+        }
+
+        return null;
+    }
 
     public static async Task<GuidedViewParseResult> ParseGuidedViewManifestStreamAsync(Stream stream, IEnumerable<string> allEntries, CancellationToken cancellationToken = default)
     {
