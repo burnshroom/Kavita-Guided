@@ -10,7 +10,7 @@ import {HttpClient} from '@angular/common/http';
 import {Observable} from 'rxjs';
 import {environment} from 'src/environments/environment';
 import {GuidedViewChapterDto} from 'src/app/_models/readers/guided-view';
-import {GuidedViewEditableChapterDto, GuidedViewSaveDto} from 'src/app/_models/readers/guided-view-authoring';
+import {GuidedViewEditableChapterDto, GuidedViewOperationDto, GuidedViewSaveDto} from 'src/app/_models/readers/guided-view-authoring';
 
 @Injectable({
   providedIn: 'root'
@@ -27,18 +27,18 @@ export class MangaReaderService {
     return this.httpClient.get<GuidedViewEditableChapterDto>(`${environment.apiUrl}reader/guided-view/editable?chapterId=${chapterId}`);
   }
 
-  saveGuidedViewOverride(saveDto: GuidedViewSaveDto): Observable<void> {
-    return this.httpClient.put<void>(`${environment.apiUrl}reader/guided-view/override`, saveDto);
+  saveGuidedViewOverride(saveDto: GuidedViewSaveDto): Observable<GuidedViewOperationDto | null> {
+    return this.httpClient.put<GuidedViewOperationDto | null>(`${environment.apiUrl}reader/guided-view/override`, saveDto);
   }
 
-  deleteGuidedViewOverride(chapterId: number): Observable<void> {
-    return this.httpClient.delete<void>(`${environment.apiUrl}reader/guided-view/override?chapterId=${chapterId}`);
+  deleteGuidedViewOverride(chapterId: number): Observable<GuidedViewOperationDto | null> {
+    return this.httpClient.delete<GuidedViewOperationDto | null>(`${environment.apiUrl}reader/guided-view/override?chapterId=${chapterId}`);
   }
 
-  importGuidedViewOverride(mangaFileId: number, file: File): Observable<void> {
+  importGuidedViewOverride(mangaFileId: number, file: File): Observable<GuidedViewOperationDto | null> {
     const formData = new FormData();
     formData.append('file', file);
-    return this.httpClient.post<void>(`${environment.apiUrl}reader/guided-view/override/import?mangaFileId=${mangaFileId}`, formData);
+    return this.httpClient.post<GuidedViewOperationDto | null>(`${environment.apiUrl}reader/guided-view/override/import?mangaFileId=${mangaFileId}`, formData);
   }
 
   exportGuidedViewOverride(mangaFileId: number): Observable<Blob> {

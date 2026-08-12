@@ -47,3 +47,7 @@ export interface GuidedViewErrorResponse {
   code: string;
   message: string;
 }
+
+export interface GuidedViewOperationDto {
+  warnings: string[];
+}
