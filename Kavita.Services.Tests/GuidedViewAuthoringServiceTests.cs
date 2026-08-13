@@ -25,6 +25,7 @@ public class GuidedViewAuthoringServiceTests
     private readonly IChapterRepository _chapterRepoMock = Substitute.For<IChapterRepository>();
     private readonly IMangaFileRepository _mangaFileRepoMock = Substitute.For<IMangaFileRepository>();
     private readonly IArchiveService _archiveServiceMock = Substitute.For<IArchiveService>();
+    private readonly IGuidedViewSidecarService _sidecarServiceMock = Substitute.For<IGuidedViewSidecarService>();
     private readonly IGuidedViewValidator _validator = new GuidedViewValidator(NullLogger<GuidedViewValidator>.Instance);
     private readonly GuidedViewAuthoringService _service;
 
@@ -32,7 +33,7 @@ public class GuidedViewAuthoringServiceTests
     {
         _unitOfWorkMock.ChapterRepository.Returns(_chapterRepoMock);
         _unitOfWorkMock.MangaFileRepository.Returns(_mangaFileRepoMock);
-        _service = new GuidedViewAuthoringService(_unitOfWorkMock, _archiveServiceMock, _validator, NullLogger<GuidedViewAuthoringService>.Instance);
+        _service = new GuidedViewAuthoringService(_unitOfWorkMock, _archiveServiceMock, _sidecarServiceMock, _validator, NullLogger<GuidedViewAuthoringService>.Instance);
     }
 
     // SAVE TESTS
@@ -287,6 +288,77 @@ public class GuidedViewAuthoringServiceTests
         Assert.Equal("prev", System.Linq.Enumerable.First(chapter.Files).GuidedViewOverride); // Restored
     }
 
+    [Fact]
+    public async Task Save_SidecarFailurePreservesDatabaseSaveAndReturnsWarning()
+    {
+        var file = new MangaFile { Id = 1, FilePath = "test.cbz", Pages = 1 };
+        var chapter = new Chapter { Id = 1, Range = "1", Files = [file] };
+        _chapterRepoMock.GetChapterAsync(1, Arg.Any<ChapterIncludes>(), Arg.Any<CancellationToken>()).Returns(chapter);
+        _archiveServiceMock.GetReadingOrderImageEntriesAsync("test.cbz", Arg.Any<CancellationToken>())
+            .Returns(new ArchiveImageEntriesResult { Entries = ["01.jpg"] });
+        _sidecarServiceMock.WriteSidecarAsync(file, Arg.Any<byte[]>(), Arg.Any<CancellationToken>())
+            .Returns("read-only library");
+        var request = new GuidedViewSaveDto
+        {
+            ChapterId = 1,
+            Files =
+            [
+                new GuidedViewSaveFileDto
+                {
+                    MangaFileId = 1,
+                    Pages =
+                    [
+                        new GuidedViewSavePageDto
+                        {
+                            GlobalPageIndex = 0,
+                            Panels = [new GuidedViewPanelDto { X = 0, Y = 0, Width = 1, Height = 1 }]
+                        }
+                    ]
+                }
+            ]
+        };
+
+        var result = await _service.SaveChapterOverridesAsync(request);
+
+        Assert.Equal(GuidedViewAuthoringStatus.Success, result.Status);
+        Assert.Equal(["read-only library"], result.Warnings);
+        Assert.NotNull(file.GuidedViewOverride);
+        await _unitOfWorkMock.Received(1).CommitAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Delete_RemovesOverridesAndSidecars()
+    {
+        var first = new MangaFile { Id = 1, FilePath = "first.cbz", Pages = 1, GuidedViewOverride = "override" };
+        var second = new MangaFile { Id = 2, FilePath = "second.cbz", Pages = 1 };
+        var chapter = new Chapter { Id = 1, Range = "1", Files = [first, second] };
+        _chapterRepoMock.GetChapterAsync(1, ChapterIncludes.Files, Arg.Any<CancellationToken>()).Returns(chapter);
+
+        var result = await _service.DeleteChapterOverridesAsync(1);
+
+        Assert.Equal(GuidedViewAuthoringStatus.Success, result.Status);
+        Assert.Null(first.GuidedViewOverride);
+        await _unitOfWorkMock.Received(1).CommitAsync(Arg.Any<CancellationToken>());
+        await _sidecarServiceMock.Received(1).DeleteSidecarAsync(first, Arg.Any<CancellationToken>());
+        await _sidecarServiceMock.Received(1).DeleteSidecarAsync(second, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Delete_CommitFailureRestoresPreviousOverrideAndKeepsSidecar()
+    {
+        var file = new MangaFile { Id = 1, FilePath = "test.cbz", Pages = 1, GuidedViewOverride = "previous" };
+        var chapter = new Chapter { Id = 1, Range = "1", Files = [file] };
+        _chapterRepoMock.GetChapterAsync(1, ChapterIncludes.Files, Arg.Any<CancellationToken>()).Returns(chapter);
+        _unitOfWorkMock.CommitAsync(Arg.Any<CancellationToken>()).Throws(new Exception("DB Error"));
+
+        var result = await _service.DeleteChapterOverridesAsync(1);
+
+        Assert.Equal(GuidedViewAuthoringStatus.PersistenceFailure, result.Status);
+        Assert.Equal("previous", file.GuidedViewOverride);
+        await _sidecarServiceMock.DidNotReceive()
+            .DeleteSidecarAsync(Arg.Any<MangaFile>(), Arg.Any<CancellationToken>());
+    }
+
     // IMPORT TESTS
     [Fact]
     public async Task Import_PreservesDeterministicFirstMatchArchiveMapping()
@@ -448,6 +520,24 @@ public class GuidedViewAuthoringServiceTests
         Assert.Equal("prev", file.GuidedViewOverride);
     }
 
+    [Fact]
+    public async Task Import_IdentityHashMismatch_ReturnsConflictWithoutMutation()
+    {
+        var file = new MangaFile { Id = 1, FilePath = "test.cbz", Pages = 1, KoreaderHash = "EXPECTED" };
+        _mangaFileRepoMock.GetByIdTrackedAsync(1, Arg.Any<CancellationToken>()).Returns(file);
+        _archiveServiceMock.GetReadingOrderImageEntriesAsync("test.cbz", Arg.Any<CancellationToken>())
+            .Returns(new ArchiveImageEntriesResult { Entries = ["01.jpg"] });
+        var json = "{\"version\":\"1.0\",\"identity\":{\"fileName\":\"test.cbz\",\"fileSize\":1,\"koreaderHash\":\"OTHER\",\"pageCount\":1},\"pages\":[]}";
+        var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+
+        var result = await _service.ImportFileOverrideAsync(1, stream, stream.Length);
+
+        Assert.Equal(GuidedViewAuthoringStatus.Conflict, result.Status);
+        Assert.Equal("archive-identity-mismatch", result.ErrorCode);
+        Assert.Null(file.GuidedViewOverride);
+        await _unitOfWorkMock.DidNotReceive().CommitAsync(Arg.Any<CancellationToken>());
+    }
+
     // EXPORT TESTS
     [Fact]
     public async Task Export_OverridePreferred()
@@ -460,8 +550,11 @@ public class GuidedViewAuthoringServiceTests
         var res = await _service.ExportFileOverrideAsync(1);
         Assert.Equal(GuidedViewAuthoringStatus.Success, res.Status);
         Assert.Contains("01.jpg", Encoding.UTF8.GetString(res.ExportPayload!.FileBytes));
-        Assert.Equal("GuidedView.json", res.ExportPayload.FileName);
+        Assert.Equal("test.cbz.guidedview.json", res.ExportPayload.FileName);
         Assert.Equal("application/json", res.ExportPayload.ContentType);
+        var json = Encoding.UTF8.GetString(res.ExportPayload.FileBytes);
+        Assert.Contains("\"identity\"", json);
+        Assert.Contains("\"pageCount\": 1", json);
     }
 
     [Fact]

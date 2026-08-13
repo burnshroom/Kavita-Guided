@@ -29,32 +29,30 @@
 
   <div class="d-flex flex-column flex-md-row flex-grow-1 main-content-wrapper">
     <!-- Main Stage -->
-    <div class="stage-container flex-grow-1 bg-dark d-flex justify-content-center">
+    <div class="stage-container flex-grow-1 bg-dark" #stageContainer>
 
-      <div class="position-relative d-inline-block m-auto" style="max-width: 100%;">
-
-        <!-- Loading state -->
-        <div *ngIf="!imageLoaded && !imageFailed && hasData" class="d-flex justify-content-center align-items-center" style="min-width: 300px; min-height: 300px;">
-          <div class="spinner-border text-light" role="status">
-            <span class="visually-hidden">{{t('loading-image')}}</span>
-          </div>
+      <!-- Loading state -->
+      <div *ngIf="!imageLoaded && !imageFailed && hasData" class="d-flex justify-content-center align-items-center" style="min-width: 300px; min-height: 300px;">
+        <div class="spinner-border text-light" role="status">
+          <span class="visually-hidden">{{t('loading-image')}}</span>
         </div>
+      </div>
 
-        <!-- Empty state -->
-        <div *ngIf="!hasData" class="d-flex justify-content-center align-items-center text-muted p-4 text-center" style="min-width: 300px; min-height: 300px;">
-          {{t('empty-state-message')}}
-        </div>
+      <!-- Empty state -->
+      <div *ngIf="!hasData" class="d-flex justify-content-center align-items-center text-muted p-4 text-center" style="min-width: 300px; min-height: 300px;">
+        {{t('empty-state-message')}}
+      </div>
 
-        <!-- Failure state -->
-        <div *ngIf="imageFailed" class="d-flex justify-content-center align-items-center text-danger p-4" style="min-width: 300px; min-height: 300px; border: 1px dashed red;">
-          {{t('image-load-failure')}}
-        </div>
+      <!-- Failure state -->
+      <div *ngIf="imageFailed" class="d-flex justify-content-center align-items-center text-danger p-4" style="min-width: 300px; min-height: 300px; border: 1px dashed red;">
+        {{t('image-load-failure')}}
+      </div>
 
-        <img *ngIf="imageUrl && !imageFailed" [src]="imageUrl" class="img-fluid stage-image" #imageStage
-             (load)="onImageLoad()" (error)="onImageError()"
-             [class.d-none]="!imageLoaded"
+      <div class="position-relative" *ngIf="hasData && !imageFailed" [style.width.px]="renderedWidth" [style.height.px]="renderedHeight" [class.d-none]="!imageLoaded">
+        <img [src]="imageUrl" class="stage-image w-100 h-100" #imageStage
+             (load)="onImageLoad($event)" (error)="onImageError()"
              (pointerdown)="onPointerDown($event)"
-             [alt]="t('page-image-alt')" draggable="false">
+             [alt]="t('page-image-alt')" draggable="false" style="display: block;">
 
         <!-- Panel overlays -->
         <ng-container *ngIf="imageLoaded && currentPanels.length > 0">
@@ -86,7 +84,6 @@
              [style.height]="currentDrawRect.height * 100 + '%'">
         </div>
       </div>
-
     </div>
 
     <!-- Side Panel ({{t('actions')}} & List) -->

@@ -307,88 +307,60 @@ public class ReaderControllerGuidedTests
     [Fact]
     public async Task DeleteGuidedViewOverride_MissingChapter_Returns404()
     {
-        _chapterRepositoryMock.GetChapterAsync(1, Arg.Any<Kavita.API.Repositories.ChapterIncludes>(), Arg.Any<CancellationToken>())
-            .Returns((Chapter?)null);
+        _guidedViewAuthoringServiceMock.DeleteChapterOverridesAsync(1, Arg.Any<CancellationToken>())
+            .Returns(GuidedViewAuthoringResult.NotFound("chapter-not-found", "Chapter not found."));
 
         var result = await _controller.DeleteGuidedViewOverride(1, CancellationToken.None);
 
-        Assert.IsType<NotFoundResult>(result);
+        Assert.IsType<NotFoundObjectResult>(result);
     }
 
     [Fact]
     public async Task DeleteGuidedViewOverride_ExistingChapterNoFiles_Returns204()
     {
-        var chapter = new Chapter
-        {
-            Id = 1,
-            Range = "1",
-            Files = new List<MangaFile>()
-        };
-        _chapterRepositoryMock.GetChapterAsync(1, Arg.Any<Kavita.API.Repositories.ChapterIncludes>(), Arg.Any<CancellationToken>())
-            .Returns(chapter);
+        _guidedViewAuthoringServiceMock.DeleteChapterOverridesAsync(1, Arg.Any<CancellationToken>())
+            .Returns(GuidedViewAuthoringResult.Success());
 
         var result = await _controller.DeleteGuidedViewOverride(1, CancellationToken.None);
 
         Assert.IsType<NoContentResult>(result);
-        await _unitOfWorkMock.DidNotReceive().CommitAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
-    public async Task DeleteGuidedViewOverride_PreservesMetadataAndClearsOverride()
+    public async Task DeleteGuidedViewOverride_WithSidecarWarning_ReturnsOperationDetails()
     {
-        var chapter = new Chapter
-        {
-            Id = 1,
-            Range = "1",
-            Files = new List<MangaFile>
-            {
-                new MangaFile { Id = 1, FilePath = "1.cbz", Pages = 1, GuidedViewMetadata = "meta", GuidedViewOverride = "override" },
-                new MangaFile { Id = 2, FilePath = "2.cbz", Pages = 1, GuidedViewMetadata = "meta2", GuidedViewOverride = null }
-            }
-        };
-        _chapterRepositoryMock.GetChapterAsync(1, Arg.Any<Kavita.API.Repositories.ChapterIncludes>(), Arg.Any<CancellationToken>())
-            .Returns(chapter);
+        _guidedViewAuthoringServiceMock.DeleteChapterOverridesAsync(1, Arg.Any<CancellationToken>())
+            .Returns(GuidedViewAuthoringResult.Success(["sidecar could not be deleted"]));
 
         var result = await _controller.DeleteGuidedViewOverride(1, CancellationToken.None);
 
-        Assert.IsType<NoContentResult>(result);
-        var files = chapter.Files.ToList();
-        Assert.Null(files[0].GuidedViewOverride);
-        Assert.Equal("meta", files[0].GuidedViewMetadata);
-        Assert.Null(files[1].GuidedViewOverride);
-        await _unitOfWorkMock.Received(1).CommitAsync(Arg.Any<CancellationToken>());
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var dto = Assert.IsType<GuidedViewOperationDto>(ok.Value);
+        Assert.Equal(["sidecar could not be deleted"], dto.Warnings);
     }
 
     [Fact]
-    public async Task DeleteGuidedViewOverride_Idempotent_NoChanges_DoesNotCommit()
+    public async Task DeleteGuidedViewOverride_PersistenceFailure_Returns500()
     {
-        var chapter = new Chapter
-        {
-            Id = 1,
-            Range = "1",
-            Files = new List<MangaFile>
-            {
-                new MangaFile { Id = 1, FilePath = "1.cbz", Pages = 1, GuidedViewMetadata = "meta", GuidedViewOverride = null }
-            }
-        };
-        _chapterRepositoryMock.GetChapterAsync(1, Arg.Any<Kavita.API.Repositories.ChapterIncludes>(), Arg.Any<CancellationToken>())
-            .Returns(chapter);
+        _guidedViewAuthoringServiceMock.DeleteChapterOverridesAsync(1, Arg.Any<CancellationToken>())
+            .Returns(GuidedViewAuthoringResult.PersistenceFailure("persistence-failure", "Failed"));
 
         var result = await _controller.DeleteGuidedViewOverride(1, CancellationToken.None);
 
-        Assert.IsType<NoContentResult>(result);
-        await _unitOfWorkMock.DidNotReceive().CommitAsync(Arg.Any<CancellationToken>());
+        var status = Assert.IsType<ObjectResult>(result);
+        Assert.Equal(500, status.StatusCode);
     }
 
     [Fact]
     public async Task DeleteGuidedViewOverride_PropagatesCancellationToken()
     {
         using var cancellationSource = new CancellationTokenSource();
-        _chapterRepositoryMock.GetChapterAsync(1, Kavita.API.Repositories.ChapterIncludes.Files, cancellationSource.Token).Returns((Chapter?)null);
+        _guidedViewAuthoringServiceMock.DeleteChapterOverridesAsync(1, cancellationSource.Token)
+            .Returns(GuidedViewAuthoringResult.Success());
 
         await _controller.DeleteGuidedViewOverride(1, cancellationSource.Token);
 
-        await _chapterRepositoryMock.Received(1).GetChapterAsync(1, Kavita.API.Repositories.ChapterIncludes.Files, cancellationSource.Token);
+        await _guidedViewAuthoringServiceMock.Received(1).DeleteChapterOverridesAsync(1, cancellationSource.Token);
     }
 
     // --- EDITABLE ENDPOINT TESTS ---

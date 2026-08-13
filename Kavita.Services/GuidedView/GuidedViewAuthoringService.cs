@@ -11,6 +11,7 @@ using Kavita.API.Services;
 using Kavita.Common.Extensions;
 using Kavita.Models.Constants;
 using Kavita.Models.DTOs.Reader;
+using Kavita.Models.Entities;
 using Kavita.Models.Metadata.GuidedView;
 using Microsoft.Extensions.Logging;
 using AuthorManifestDto = Kavita.Models.Metadata.GuidedView.GuidedViewManifestDto;
@@ -23,6 +24,7 @@ namespace Kavita.Services.GuidedView;
 public class GuidedViewAuthoringService(
     IUnitOfWork unitOfWork,
     IArchiveService archiveService,
+    IGuidedViewSidecarService sidecarService,
     IGuidedViewValidator validator,
     ILogger<GuidedViewAuthoringService> logger) : IGuidedViewAuthoringService
 {
@@ -156,7 +158,60 @@ public class GuidedViewAuthoringService(
             return GuidedViewAuthoringResult.PersistenceFailure("persistence-failure", "Failed to save changes due to a database error.");
         }
 
-        return GuidedViewAuthoringResult.Success();
+        var warnings = new List<string>();
+        foreach (var file in sortedFiles)
+        {
+            var warning = file.GuidedViewOverride == null
+                ? await sidecarService.DeleteSidecarAsync(file, ct)
+                : await WriteCurrentSidecarAsync(file, ct);
+            if (warning != null) warnings.Add(warning);
+        }
+
+        return GuidedViewAuthoringResult.Success(warnings);
+    }
+
+    public async Task<GuidedViewAuthoringResult> DeleteChapterOverridesAsync(int chapterId, CancellationToken ct = default)
+    {
+        var chapter = await unitOfWork.ChapterRepository.GetChapterAsync(chapterId, ChapterIncludes.Files, ct);
+        if (chapter == null)
+            return GuidedViewAuthoringResult.NotFound("chapter-not-found", "Chapter not found.");
+
+        if (chapter.Files == null || chapter.Files.Count == 0)
+            return GuidedViewAuthoringResult.Success();
+
+        var changedFiles = chapter.Files.Where(file => file.GuidedViewOverride != null).ToList();
+        var previousOverrides = changedFiles.ToDictionary(file => file.Id, file => file.GuidedViewOverride);
+        foreach (var file in changedFiles) file.GuidedViewOverride = null;
+
+        if (changedFiles.Count > 0)
+        {
+            try
+            {
+                await unitOfWork.CommitAsync(ct);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Failed to remove Guided View overrides.");
+                foreach (var file in changedFiles)
+                {
+                    file.GuidedViewOverride = previousOverrides[file.Id];
+                }
+                return GuidedViewAuthoringResult.PersistenceFailure("persistence-failure", "Failed to remove overrides due to a database error.");
+            }
+        }
+
+        var warnings = new List<string>();
+        foreach (var file in chapter.Files)
+        {
+            var warning = await sidecarService.DeleteSidecarAsync(file, ct);
+            if (warning != null) warnings.Add(warning);
+        }
+
+        return GuidedViewAuthoringResult.Success(warnings);
     }
 
     public async Task<GuidedViewAuthoringResult> ImportFileOverrideAsync(int mangaFileId, Stream fileStream, long fileLength, CancellationToken ct = default)
@@ -172,6 +227,8 @@ public class GuidedViewAuthoringService(
             return GuidedViewAuthoringResult.NotFound("manga-file-not-found", "MangaFile not found.");
 
         var imageEntriesResult = await archiveService.GetReadingOrderImageEntriesAsync(file.FilePath, ct);
+        if (imageEntriesResult == null)
+            return GuidedViewAuthoringResult.Conflict("archive-unreadable", "Archive image entries could not be resolved.");
         if (imageEntriesResult.Error != null)
             return GuidedViewAuthoringResult.Conflict("archive-unreadable", $"Archive mapping error: {imageEntriesResult.Error}");
 
@@ -198,6 +255,10 @@ public class GuidedViewAuthoringService(
 
         if (manifest.Pages == null)
             return GuidedViewAuthoringResult.Invalid("invalid-manifest", "Pages collection is required.");
+
+        var identityError = GuidedViewArchiveExtensions.ValidateManifestIdentity(file, manifest.Identity);
+        if (identityError != null)
+            return GuidedViewAuthoringResult.Conflict("archive-identity-mismatch", identityError);
 
         if (manifest.Pages.Count > GuidedViewConstants.MaxGuidedViewPagesPerManifest)
             return GuidedViewAuthoringResult.Invalid("invalid-manifest", "Exceeds maximum of " + GuidedViewConstants.MaxGuidedViewPagesPerManifest + " pages.");
@@ -279,7 +340,10 @@ public class GuidedViewAuthoringService(
             return GuidedViewAuthoringResult.PersistenceFailure("persistence-failure", "Failed to save changes due to a database error.");
         }
 
-        return GuidedViewAuthoringResult.Success();
+        var sidecarWarning = await WriteCurrentSidecarAsync(file, ct);
+        return sidecarWarning == null
+            ? GuidedViewAuthoringResult.Success()
+            : GuidedViewAuthoringResult.Success([sidecarWarning]);
     }
 
     public async Task<GuidedViewAuthoringResult> ExportFileOverrideAsync(int mangaFileId, CancellationToken ct = default)
@@ -288,15 +352,38 @@ public class GuidedViewAuthoringService(
         if (file == null)
             return GuidedViewAuthoringResult.NotFound("manga-file-not-found", "MangaFile not found.");
 
-        var sourceJson = file.GuidedViewOverride ?? file.GuidedViewMetadata;
+        return await BuildExportPayloadAsync(file, file.GuidedViewOverride ?? file.GuidedViewMetadata, ct);
+    }
+
+    private async Task<string?> WriteCurrentSidecarAsync(MangaFile file, CancellationToken ct)
+    {
+        var exportResult = await BuildExportPayloadAsync(file, file.GuidedViewOverride, ct);
+        if (exportResult.Status != GuidedViewAuthoringStatus.Success || exportResult.ExportPayload == null)
+        {
+            var reason = exportResult.SafeMessage ?? "Unable to generate the portable manifest.";
+            logger.LogWarning("Guided View was saved to the database but no sidecar was written for {FilePath}: {Reason}", file.FilePath, reason);
+            return $"Could not create portable sidecar for {Path.GetFileName(file.FilePath)}: {reason}";
+        }
+
+        return await sidecarService.WriteSidecarAsync(file, exportResult.ExportPayload.FileBytes, ct);
+    }
+
+    private async Task<GuidedViewAuthoringResult> BuildExportPayloadAsync(MangaFile file, string? sourceJson, CancellationToken ct)
+    {
+        var identity = new GuidedViewManifestIdentityDto(
+            Path.GetFileName(file.FilePath),
+            file.Bytes,
+            file.KoreaderHash,
+            file.Pages);
+
         if (sourceJson == null)
         {
-            var emptyManifest = new AuthorManifestDto("1.0", new List<AuthorPageDto>());
+            var emptyManifest = new AuthorManifestDto("1.0", new List<AuthorPageDto>()) { Identity = identity };
             var emptyBytes = JsonSerializer.SerializeToUtf8Bytes(emptyManifest, new JsonSerializerOptions { WriteIndented = true });
             return GuidedViewAuthoringResult.Success(new GuidedViewExportDto
             {
                 FileBytes = emptyBytes,
-                FileName = "GuidedView.json",
+                FileName = GetPortableFileName(file),
                 ContentType = "application/json"
             });
         }
@@ -308,6 +395,8 @@ public class GuidedViewAuthoringService(
         }
 
         var imageEntriesResult = await archiveService.GetReadingOrderImageEntriesAsync(file.FilePath, ct);
+        if (imageEntriesResult == null)
+            return GuidedViewAuthoringResult.Conflict("archive-unreadable", "Archive image entries could not be resolved.");
         if (imageEntriesResult.Error != null)
             return GuidedViewAuthoringResult.Conflict("archive-unreadable", $"Archive mapping error: {imageEntriesResult.Error}");
 
@@ -334,16 +423,18 @@ public class GuidedViewAuthoringService(
             manifestPages.Add(new AuthorPageDto(normalizedImage, manifestPanels));
         }
 
-        var manifest = new AuthorManifestDto("1.0", manifestPages);
+        var manifest = new AuthorManifestDto("1.0", manifestPages) { Identity = identity };
         var bytes = JsonSerializer.SerializeToUtf8Bytes(manifest, new JsonSerializerOptions { WriteIndented = true });
 
         var exportDto = new GuidedViewExportDto
         {
             FileBytes = bytes,
-            FileName = "GuidedView.json",
+            FileName = GetPortableFileName(file),
             ContentType = "application/json"
         };
 
         return GuidedViewAuthoringResult.Success(exportDto);
     }
+
+    private static string GetPortableFileName(MangaFile file) => Path.GetFileName(file.FilePath) + ".guidedview.json";
 }

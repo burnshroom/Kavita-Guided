@@ -1024,10 +1024,6 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
     if (!img || forceNew) {
       img = new Image();
       img.src = this.getPageUrl(pageNum, chapterId);
-      img.onload = (evt) => {
-        this.currentImage.next(img!);
-        this.cdRef.markForCheck();
-      }
     }
 
     return img;
@@ -1095,7 +1091,15 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
     return true;
   }
 
-
+  private clearGuidedStateForChapterTransition(): void {
+    if (this.readerMode === ReaderMode.Guided) {
+      this.currentImage.next(null);
+    }
+    this.guidedRequestId++;
+    this.guidedMetadata = null;
+    this.guidedCurrentPageData = null;
+    this.guidedEnterAtLastPanel = false;
+  }
 
   init(firstLoad: boolean, direction: 'Next' | 'Prev' | 'None' = 'None') {
     this.nextChapterId = CHAPTER_ID_NOT_FETCHED;
@@ -1106,6 +1110,9 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
     this.pageNum = 0;
     this.pagingDirectionSubject.next(PAGING_DIRECTION.FORWARD);
     this.inSetup = true;
+
+    this.clearGuidedStateForChapterTransition();
+
     this.canvasImage.src = '';
     this.cdRef.markForCheck();
 
@@ -1590,6 +1597,20 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
     }
   }
 
+  private publishActiveImage(img: HTMLImageElement, requestedChapterId: number, requestedPageNum: number) {
+    const publish = () => {
+      if (this.chapterId === requestedChapterId && this.pageNum === requestedPageNum) {
+        this.currentImage.next(img);
+        this.cdRef.markForCheck();
+      }
+    };
+    if (img.complete) {
+      publish();
+    } else {
+      img.addEventListener('load', publish, { once: true });
+    }
+  }
+
   /**
    * Sets canvasImage's src to current page, but first attempts to use a pre-fetched image
    */
@@ -1598,18 +1619,9 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
 
     this.canvasImage = this.getPage(this.pageNum, this.chapterId,
       this.readerMode !== ReaderMode.Guided && this.layoutMode !== LayoutMode.Single);
-    if (!this.canvasImage.complete) {
-      this.canvasImage.addEventListener('load', () => {
-        this.currentImage.next(this.canvasImage);
-      }, false);
-    } else {
-      this.currentImage.next(this.canvasImage);
-    }
 
-
-    this.cdRef.markForCheck();
+    this.publishActiveImage(this.canvasImage, this.chapterId, this.pageNum);
   }
-
 
   loadNextChapter(saveMaxProgress: boolean = false) {
     if (this.nextPageDisabled || this.nextChapterDisabled || this.bookmarkMode()) {
@@ -1950,7 +1962,7 @@ export class MangaReaderComponent implements OnInit, AfterViewInit, OnDestroy {
     // We must set this here because loadPage from render doesn't call if we aren't page splitting
     if (this.readerMode !== ReaderMode.Webtoon) {
       this.canvasImage = this.getPage(this.pageNum);
-      this.currentImage.next(this.canvasImage);
+      this.publishActiveImage(this.canvasImage, this.chapterId, this.pageNum);
       this.pageNumSubject.next({pageNum: this.pageNum, maxPages: this.maxPages});
       //this.isLoading = true;
       this.cdRef.detectChanges(); // Must use detectChanges to ensure ViewChildren get updated again

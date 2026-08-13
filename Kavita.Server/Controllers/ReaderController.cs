@@ -214,29 +214,10 @@ public class ReaderController(ICacheService cacheService,
     [Authorize(Roles = PolicyConstants.AdminRole)]
     [ChapterAccess]
     [HttpDelete("guided-view/override")]
-    public async Task<ActionResult> DeleteGuidedViewOverride(int chapterId, CancellationToken cancellationToken)
+    public async Task<IActionResult> DeleteGuidedViewOverride(int chapterId, CancellationToken cancellationToken)
     {
-        var chapter = await unitOfWork.ChapterRepository.GetChapterAsync(chapterId, Kavita.API.Repositories.ChapterIncludes.Files, cancellationToken);
-        if (chapter == null) return NotFound();
-
-        if (chapter.Files == null || chapter.Files.Count == 0) return NoContent();
-
-        var hasChanges = false;
-        foreach (var file in chapter.Files)
-        {
-            if (file.GuidedViewOverride != null)
-            {
-                file.GuidedViewOverride = null;
-                hasChanges = true;
-            }
-        }
-
-        if (hasChanges)
-        {
-            await unitOfWork.CommitAsync(cancellationToken);
-        }
-
-        return NoContent();
+        var result = await guidedViewAuthoringService.DeleteChapterOverridesAsync(chapterId, cancellationToken);
+        return MapAuthoringResult(result);
     }
 
     [HttpPut("guided-view/override")]
@@ -275,7 +256,12 @@ public class ReaderController(ICacheService cacheService,
 
     private IActionResult MapAuthoringResult(GuidedViewAuthoringResult result)
     {
-        if (result.Status == GuidedViewAuthoringStatus.Success) return NoContent();
+        if (result.Status == GuidedViewAuthoringStatus.Success)
+        {
+            return result.Warnings.Count == 0
+                ? NoContent()
+                : Ok(new GuidedViewOperationDto { Warnings = result.Warnings });
+        }
 
         var errorResponse = new GuidedViewErrorResponse
         {

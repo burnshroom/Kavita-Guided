@@ -46,6 +46,8 @@ export class SingleRendererComponent implements OnInit, ImageRenderer {
   @Input({required: true}) showClickOverlay$!: Observable<boolean>;
   @Input({required: true}) pageNum$!: Observable<{pageNum: number, maxPages: number}>;
 
+  @Input() guidedFallback = false;
+
   readonly imageElement = viewChild<ElementRef<HTMLImageElement>>('image');
 
   readonly imageHeight = output<number>();
@@ -73,7 +75,7 @@ export class SingleRendererComponent implements OnInit, ImageRenderer {
   ngOnInit(): void {
     this.readerModeClass$ = this.readerSettings$.pipe(
       map(values => values.readerMode),
-      map(mode => mode === ReaderMode.LeftRight || mode === ReaderMode.UpDown ? '' : 'd-none'),
+      map(mode => mode === ReaderMode.LeftRight || mode === ReaderMode.UpDown || this.guidedFallback ? '' : 'd-none'),
       filter(_ => this.isValid()),
       takeUntilDestroyed(this.destroyRef)
     );
@@ -104,6 +106,13 @@ export class SingleRendererComponent implements OnInit, ImageRenderer {
       }),
       takeUntilDestroyed(this.destroyRef)
     );
+
+    this.image$.pipe(
+      filter((img): img is HTMLImageElement => this.guidedFallback && img !== null),
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe(img => {
+      this.renderPage([img]);
+    });
 
 
     this.pageNum$.pipe(
@@ -186,7 +195,7 @@ export class SingleRendererComponent implements OnInit, ImageRenderer {
   }
 
   isValid() {
-    return this.layoutMode === LayoutMode.Single;
+    return this.guidedFallback || this.layoutMode === LayoutMode.Single;
   }
 
   renderPage(img: Array<HTMLImageElement | null>): void {

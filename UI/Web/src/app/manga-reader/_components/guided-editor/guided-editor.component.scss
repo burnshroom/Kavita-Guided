@@ -7,14 +7,17 @@
 }
 
 .stage-container {
-  overflow: auto;
+  overflow: hidden;
   user-select: none;
   touch-action: none; // Prevent browser scrolling on touch drag
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  min-width: 0;
 }
 
 .stage-image {
-  max-width: 100%;
-  object-fit: contain;
   display: block;
 }
 

@@ -1,4 +1,5 @@
 import {
+  ChangeDetectorRef,
   Component,
   ElementRef,
   HostListener,
@@ -46,9 +47,38 @@ export class GuidedEditorComponent implements OnInit {
   private readonly translocoService = inject(TranslocoService);
   private readonly saver = inject(SAVER);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly cdRef = inject(ChangeDetectorRef);
 
   @ViewChild('imageStage', { static: false }) imageStage!: ElementRef<HTMLImageElement>;
   @ViewChild('fileInput', { static: false }) fileInput!: ElementRef<HTMLInputElement>;
+
+  private _stageContainer!: ElementRef<HTMLElement>;
+  @ViewChild('stageContainer', { static: false })
+  set stageContainer(element: ElementRef<HTMLElement>) {
+    if (this._stageContainer?.nativeElement === element?.nativeElement) return;
+
+    if (this.resizeObserver && this._stageContainer) {
+      this.resizeObserver.disconnect();
+    }
+
+    this._stageContainer = element;
+
+    if (this.resizeObserver && this._stageContainer) {
+      this.resizeObserver.observe(this._stageContainer.nativeElement);
+      this.calculateFitDimensions();
+      this.cdRef.detectChanges();
+    }
+  }
+  get stageContainer(): ElementRef<HTMLElement> {
+    return this._stageContainer;
+  }
+
+  renderedWidth = 0;
+  renderedHeight = 0;
+  naturalWidth = 0;
+  naturalHeight = 0;
+
+  private resizeObserver: ResizeObserver | null = null;
 
   draft: GuidedViewEditableChapterDto | null = null;
 
@@ -79,6 +109,15 @@ export class GuidedEditorComponent implements OnInit {
   imageLoaded = false;
   imageFailed = false;
 
+  private resetSizingState() {
+    this.imageLoaded = false;
+    this.imageFailed = false;
+    this.naturalWidth = 0;
+    this.naturalHeight = 0;
+    this.renderedWidth = 0;
+    this.renderedHeight = 0;
+  }
+
   get hasData(): boolean {
     return this.currentFile !== null && this.currentPage !== null;
   }
@@ -100,6 +139,15 @@ export class GuidedEditorComponent implements OnInit {
   resizeHandle: 'nw' | 'ne' | 'sw' | 'se' | null = null;
 
   ngOnInit(): void {
+    this.resizeObserver = new ResizeObserver(() => {
+      this.calculateFitDimensions();
+      this.cdRef.detectChanges();
+    });
+    this.destroyRef.onDestroy(() => {
+      if (this.resizeObserver) {
+        this.resizeObserver.disconnect();
+      }
+    });
     this.loadData(this.initialPage());
   }
 
@@ -120,8 +168,7 @@ export class GuidedEditorComponent implements OnInit {
         this.currentFileIndex = 0;
         this.currentPageIndex = 0;
         this.selectedPanelIndex = null;
-        this.imageLoaded = false;
-        this.imageFailed = false;
+        this.resetSizingState();
 
         if (preferredGlobalPage !== undefined) {
           this.navigateToGlobalPage(preferredGlobalPage);
@@ -156,14 +203,33 @@ export class GuidedEditorComponent implements OnInit {
     return this.readerService.getPageUrl(this.chapterId(), page.globalPageIndex);
   }
 
-  onImageLoad() {
+  onImageLoad(event: Event) {
+    const img = event.target as HTMLImageElement;
+    this.naturalWidth = img.naturalWidth;
+    this.naturalHeight = img.naturalHeight;
+    this.calculateFitDimensions();
     this.imageLoaded = true;
     this.imageFailed = false;
   }
 
+  calculateFitDimensions() {
+    if (!this.naturalWidth || !this.naturalHeight || !this.stageContainer) return;
+
+    const inset = 12; // Provide a small fitting inset to avoid clipping resize handles
+    const stageWidth = Math.max(0, this.stageContainer.nativeElement.clientWidth - (inset * 2));
+    const stageHeight = Math.max(0, this.stageContainer.nativeElement.clientHeight - (inset * 2));
+
+    if (stageWidth === 0 || stageHeight === 0) return;
+
+    const scale = Math.min(stageWidth / this.naturalWidth, stageHeight / this.naturalHeight);
+
+    this.renderedWidth = this.naturalWidth * scale;
+    this.renderedHeight = this.naturalHeight * scale;
+  }
+
   onImageError() {
     this.cancelInteraction();
-    this.imageLoaded = false;
+    this.resetSizingState();
     this.imageFailed = true;
   }
 
@@ -184,8 +250,7 @@ export class GuidedEditorComponent implements OnInit {
           this.currentFileIndex = f;
           this.currentPageIndex = p;
           this.selectedPanelIndex = null;
-          this.imageLoaded = false;
-          this.imageFailed = false;
+          this.resetSizingState();
           return;
         }
       }
@@ -199,15 +264,13 @@ export class GuidedEditorComponent implements OnInit {
     if (this.currentPageIndex > 0) {
       this.currentPageIndex--;
       this.selectedPanelIndex = null;
-      this.imageLoaded = false;
-      this.imageFailed = false;
+      this.resetSizingState();
     } else if (this.currentFileIndex > 0) {
       this.currentFileIndex--;
       const file = this.draft!.files[this.currentFileIndex];
       this.currentPageIndex = file.pages.length - 1;
       this.selectedPanelIndex = null;
-      this.imageLoaded = false;
-      this.imageFailed = false;
+      this.resetSizingState();
     }
   }
 
@@ -219,14 +282,12 @@ export class GuidedEditorComponent implements OnInit {
     if (this.currentPageIndex < this.currentFile.pages.length - 1) {
       this.currentPageIndex++;
       this.selectedPanelIndex = null;
-      this.imageLoaded = false;
-      this.imageFailed = false;
+      this.resetSizingState();
     } else if (this.currentFileIndex < this.draft!.files.length - 1) {
       this.currentFileIndex++;
       this.currentPageIndex = 0;
       this.selectedPanelIndex = null;
-      this.imageLoaded = false;
-      this.imageFailed = false;
+      this.resetSizingState();
     }
   }
 
@@ -237,8 +298,7 @@ export class GuidedEditorComponent implements OnInit {
     this.currentFileIndex = parseInt(select.value, 10);
     this.currentPageIndex = 0;
     this.selectedPanelIndex = null;
-    this.imageLoaded = false;
-    this.imageFailed = false;
+    this.resetSizingState();
   }
 
   // Pointer tracking
@@ -553,8 +613,9 @@ export class GuidedEditorComponent implements OnInit {
       takeUntilDestroyed(this.destroyRef),
       finalize(() => this.isSaving = false)
     ).subscribe({
-      next: () => {
+      next: (result) => {
         this.toastr.success(this.translocoService.translate('guided-editor.save-success'));
+        this.showOperationWarnings(result);
         this.hasMadeChangesInSession = true;
         this.loadData(targetGlobalPage); // reload
       },
@@ -575,8 +636,9 @@ export class GuidedEditorComponent implements OnInit {
           takeUntilDestroyed(this.destroyRef),
           finalize(() => this.isReverting = false)
         ).subscribe({
-          next: () => {
+          next: (operation) => {
             this.toastr.success(this.translocoService.translate('guided-editor.revert-success'));
+            this.showOperationWarnings(operation);
             this.hasMadeChangesInSession = true;
             this.loadData(targetGlobalPage);
           },
@@ -621,8 +683,9 @@ export class GuidedEditorComponent implements OnInit {
         takeUntilDestroyed(this.destroyRef),
         finalize(() => this.isImporting = false)
       ).subscribe({
-        next: () => {
+        next: (result) => {
           this.toastr.success(this.translocoService.translate('guided-editor.import-success'));
+          this.showOperationWarnings(result);
           this.hasMadeChangesInSession = true;
           this.loadData(targetGlobalPage);
         },
@@ -642,7 +705,7 @@ export class GuidedEditorComponent implements OnInit {
       finalize(() => this.isExporting = false)
     ).subscribe({
       next: (blob) => {
-        this.saver(blob, 'GuidedView.json');
+        this.saver(blob, `${this.currentFile!.displayFileName}.guidedview.json`);
       },
       error: (err) => {
         this.showError(this.translocoService.translate('guided-editor.export-failed'), err);
@@ -662,6 +725,10 @@ export class GuidedEditorComponent implements OnInit {
       }
     }
     this.toastr.error(msg);
+  }
+
+  private showOperationWarnings(result: {warnings: string[]} | null) {
+    result?.warnings.forEach(warning => this.toastr.warning(warning));
   }
 
   closeModal() {
